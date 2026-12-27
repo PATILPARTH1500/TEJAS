@@ -1,17 +1,44 @@
 {
+  "method": "AFINO Whittle PSD model comparison (M0: red+white vs M1: red+white+log-Gaussian QPP) + pre/post-flare background persistence veto",
+  "data_source": "parquet",
   "channel": "hard",
   "bin_s": 10,
   "period_range_s": [
     30.0,
     600.0
   ],
+  "min_points": 18,
+  "min_cycles": 3.0,
+  "delta_bic_threshold": 10.0,
+  "red_noise_p_threshold": 0.01,
   "fap_threshold": 0.01,
-  "n_flares_analysed": 10612,
-  "n_qpp_detected": 340,
-  "qpp_fraction": 0.032,
-  "median_qpp_period_s": 330.0,
+  "bg_artifact_ratio_threshold": 6.0,
+  "bg_window_min": 60,
+  "n_flares_analysed": 6350,
+  "n_raw_candidates": 19,
+  "n_bg_artifact_vetoed": 11,
+  "n_qpp_detected": 8,
+  "qpp_fraction": 0.0013,
+  "median_qpp_period_s": 36.1,
   "period_range_detected_s": [
-    30.0,
-    600.0
-  ]
+    31.6,
+    45.7
+  ],
+  "median_red_noise_alpha": 0.8,
+  "median_red_noise_alpha_bright_1000": 2.034,
+  "n_bright_1000": 913,
+  "median_delta_bic_detected": 13.66,
+  "median_red_noise_p_detected": 0.00385318,
+  "period_to_dur3_ratio_median": 0.129,
+  "period_to_dur3_gt_080_frac": 0.0,
+  "period_to_dur3_gt_090_frac": 0.0,
+  "raw_candidates_period_to_dur3_median": 0.117,
+  "raw_candidates_period_to_dur3_gt_080_frac": 0.0,
+  "note": "11-13 of the 19 raw candidates cluster at ~32-42 s and appear with 6-20x excess power in the adjacent quiet pre/post-flare HEL1OS background (instrumental/sampling modulation, also showing a ~20.1 s harmonic). Remaining un-vetoed candidates are flagged with bg_power_ratio in qpp_catalog.csv for transparency.",
+  "column_notes": {
+    "qpp_power": "Vaughan (2005) red-noise-normalized peak ratio R = max(2*I(f)/S0(f))",
+    "qpp_fap": "Alias for red_noise_p (analytical Vaughan 2005 red-noise p-value)",
+    "bg_power_ratio": "Max 1-hr pre/post-flare background FFT power near candidate period vs 20-120s band mean",
+    "bg_artifact": "True if candidate period persists in quiet background at >= bg_artifact_ratio_threshold"
+  }
 }

@@ -3,7 +3,7 @@
 A dark "mission control" dashboard over the nowcasting pipeline outputs:
 live SoLEXS soft X-ray light curve with a moving detection threshold, GOES flux
 overlay, real-time flare alerts with GOES class, the validated flare catalogue,
-and the calibration / validation science.
+and out-of-sample calibration / validation science.
 
 Run:  streamlit run app/dashboard.py
 """
@@ -41,6 +41,38 @@ CLASS_COLOR = {"A": "#34d399", "B": "#34d399", "C": "#fbbf24",
 
 def cls_color(c: str) -> str:
     return CLASS_COLOR.get(str(c)[:1], "#64748b")
+
+
+def get_val_agreement(val: dict) -> tuple[float, bool]:
+    """Read out-of-sample agreement when available, else fallback safely."""
+    oos = val.get("out_of_sample") or val.get("calibration_oos") or {}
+    val_oos = oos.get("goes_letter_class_agreement")
+    if val_oos is None:
+        val_oos = oos.get("letter_class_agreement")
+    if val_oos is not None:
+        return float(val_oos), True
+    return float(val.get("goes_letter_class_agreement", 0.0)), False
+
+
+def eval_calib_curve(pc: dict, xs: np.ndarray) -> np.ndarray:
+    """Evaluate linear, broken power-law, or nonlinear calibration curve safely."""
+    lx = np.log10(xs)
+    if pc.get("hinge_log10_counts") is not None and pc.get("high_slope") is not None:
+        h = float(pc["hinge_log10_counts"])
+        s = float(pc.get("slope", 1.0))
+        hs = float(pc["high_slope"])
+        b = float(pc.get("intercept", -8.0))
+        ly = np.where(lx <= h, b + s * lx, (b + s * h) + hs * (lx - h))
+        return 10.0 ** ly
+    if pc.get("knots_x") and pc.get("knots_y"):
+        kx = np.asarray(pc["knots_x"], dtype=float)
+        ky = np.asarray(pc["knots_y"], dtype=float)
+        return 10.0 ** np.interp(lx, kx, ky)
+    if pc.get("poly_coeffs"):
+        return 10.0 ** np.polyval(pc["poly_coeffs"], lx)
+    slope = float(pc.get("slope", 1.0))
+    intercept = float(pc.get("intercept", -8.0))
+    return 10.0 ** (intercept + slope * lx)
 
 
 st.set_page_config(page_title="TEJAS · Solar Flare Mission Control",
@@ -81,7 +113,7 @@ st.markdown(f"""
 @st.cache_data(show_spinner=False)
 def load_data():
     cat = pd.read_csv(CAT_PATH, parse_dates=["start_time", "peak_time", "end_time"])
-    val = json.loads(VAL_PATH.read_text())
+    val = json.loads(VAL_PATH.read_text(encoding="utf-8"))
     lc = pd.read_parquet(LC_PATH)
     lc["time"] = pd.to_datetime(lc["time"])
     lc["day"] = lc["time"].dt.strftime("%Y-%m-%d")
@@ -94,6 +126,12 @@ if not CAT_PATH.exists():
     st.stop()
 
 cat, val, lc = load_data()
+agreement, is_oos = get_val_agreement(val)
+agree_label = "GOES agreement (OOS)" if is_oos else "GOES class agreement"
+pc = val.get("peak_calibration") or {}
+rec_block = val.get("recovery") or {}
+rec_by_class = rec_block.get("by_class") or {}
+class_counts = val.get("class_counts") or {}
 
 
 # ----------------------------------------------------------------------
@@ -106,10 +144,11 @@ with hl:
     st.markdown('<p class="tejas-sub">Aditya-L1 · SoLEXS soft X-ray '
                 '· nowcasting & validation</p>', unsafe_allow_html=True)
 with hr:
-    d0, d1 = val["date_range"][0][:10], val["date_range"][1][:10]
+    dr = val.get("date_range") or ["—", "—"]
+    d0, d1 = str(dr[0])[:10], str(dr[1])[:10]
     st.markdown(f'<div style="text-align:right;color:{MUTED};font-size:.8rem">'
                 f'COVERAGE<br><b style="color:{TEXT}">{d0} → {d1}</b> · '
-                f'{val["n_days"]} days</div>', unsafe_allow_html=True)
+                f'{val.get("n_days", 0)} days</div>', unsafe_allow_html=True)
 
 
 def kpi(col, value, label, color=TEXT):
@@ -118,12 +157,12 @@ def kpi(col, value, label, color=TEXT):
 
 
 k = st.columns(5)
-kpi(k[0], val["n_flares"], "Flares detected", CYAN)
-kpi(k[1], val["class_counts"].get("X", 0), "X-class flares", "#ef4444")
-kpi(k[2], f'{val["goes_letter_class_agreement"]*100:.0f}%', "GOES class agreement", AMBER)
-xr = val["recovery"]["by_class"].get("X", [0, 0])
-kpi(k[3], f'{xr[0]}/{xr[1]}', "X-class recovered", "#34d399")
-kpi(k[4], f'{val["peak_calibration"]["r"]:.3f}', "Calibration r", MAGENTA)
+kpi(k[0], val.get("n_flares", len(cat)), "Flares detected", CYAN)
+kpi(k[1], class_counts.get("X", 0), "X-class flares", "#ef4444")
+kpi(k[2], f"{agreement * 100:.1f}%", agree_label, AMBER)
+xr = rec_by_class.get("X", [0, 0])
+kpi(k[3], f"{xr[0]}/{xr[1]}", "X-class recovered", "#34d399")
+kpi(k[4], f'{pc.get("r", 0.0):.3f}', "Calibration r", MAGENTA)
 
 st.write("")
 tab_live, tab_cat, tab_sci = st.tabs(
@@ -136,22 +175,19 @@ tab_live, tab_cat, tab_sci = st.tabs(
 def day_figure(day_lc: pd.DataFrame, day_flares: pd.DataFrame,
                cursor: pd.Timestamp | None = None) -> go.Figure:
     fig = go.Figure()
-    # SoLEXS counts (left, log)
     fig.add_trace(go.Scatter(
         x=day_lc["time"], y=day_lc["counts"], name="SoLEXS counts",
         mode="lines", line=dict(color=CYAN, width=1.6),
         fill="tozeroy", fillcolor="rgba(34,211,238,0.08)", yaxis="y1"))
-    # Moving detection background/threshold (left)
-    fig.add_trace(go.Scatter(
-        x=day_lc["time"], y=day_lc["background"], name="Sliding background",
-        mode="lines", line=dict(color=AMBER, width=1.2, dash="dot"), yaxis="y1"))
-    # GOES flux (right, log)
-    if "xrsb" in day_lc and day_lc["xrsb"].notna().any():
+    if "background" in day_lc.columns:
+        fig.add_trace(go.Scatter(
+            x=day_lc["time"], y=day_lc["background"], name="Causal background",
+            mode="lines", line=dict(color=AMBER, width=1.2, dash="dot"), yaxis="y1"))
+    if "xrsb" in day_lc.columns and day_lc["xrsb"].notna().any():
         fig.add_trace(go.Scatter(
             x=day_lc["time"], y=day_lc["xrsb"], name="GOES 1-8Å flux",
             mode="lines", line=dict(color=MAGENTA, width=1.4), yaxis="y2",
             opacity=0.9))
-    # Flare peak markers, colored by class
     if len(day_flares):
         fig.add_trace(go.Scatter(
             x=day_flares["peak_time"], y=day_flares["peak_counts"],
@@ -180,7 +216,6 @@ def day_figure(day_lc: pd.DataFrame, day_flares: pd.DataFrame,
 
 with tab_live:
     days = sorted(lc["day"].unique())
-    # Default to the most active day (most flares).
     busiest = cat["day"].value_counts().idxmax() if len(cat) else days[0]
     c1, c2 = st.columns([3, 2])
     day = c1.selectbox("Observation day", days,
@@ -188,14 +223,12 @@ with tab_live:
     day_lc = lc[lc["day"] == day]
     day_flares = cat[cat["day"] == day].sort_values("peak_time")
 
-    # Replay scrubber
     tmin = day_lc["time"].min().to_pydatetime()
     tmax = day_lc["time"].max().to_pydatetime()
     cursor = c2.slider("Replay cursor (UTC)", min_value=tmin, max_value=tmax,
                        value=tmax, format="HH:mm")
     cursor = pd.Timestamp(cursor)
 
-    # Status banner based on cursor position vs flares.
     active = day_flares[(day_flares["start_time"] <= cursor) &
                         (day_flares["end_time"] >= cursor)]
     upcoming = day_flares[day_flares["peak_time"] > cursor]
@@ -205,7 +238,7 @@ with tab_live:
             f'<div style="background:linear-gradient(90deg,{cls_color(f.class_solexs)}33,'
             f'transparent);border-left:5px solid {cls_color(f.class_solexs)};'
             f'padding:.6rem 1rem;border-radius:10px;font-weight:700">'
-            f'🚨 NOWCAST · FLARE IN PROGRESS · <span class="badge" '
+            f'NOWCAST · FLARE IN PROGRESS · <span class="badge" '
             f'style="background:{cls_color(f.class_solexs)}">{f.class_solexs}</span>'
             f' &nbsp; peak {f.peak_time:%H:%M:%S} UTC · GOES {f.class_goes} · '
             f'{f.peak_significance:.0f}σ</div>', unsafe_allow_html=True)
@@ -215,7 +248,7 @@ with tab_live:
         st.markdown(
             f'<div style="background:{PANEL};border-left:5px solid #34d399;'
             f'padding:.6rem 1rem;border-radius:10px;color:{MUTED}">'
-            f'🟢 QUIET · no active flare at {cursor:%H:%M:%S} UTC{nxt}</div>',
+            f'QUIET · no active flare at {cursor:%H:%M:%S} UTC{nxt}</div>',
             unsafe_allow_html=True)
 
     st.plotly_chart(day_figure(day_lc, day_flares, cursor),
@@ -247,9 +280,10 @@ with tab_cat:
 
     cc = st.columns(4)
     kpi(cc[0], len(view), "flares shown", CYAN)
-    kpi(cc[1], (view["class_solexs"].str[0] == "X").sum(), "X-class", "#ef4444")
-    kpi(cc[2], (view["class_solexs"].str[0] == "M").sum(), "M-class", "#fb923c")
-    kpi(cc[3], f'{view["duration_s"].median()/60:.1f}m', "median duration", AMBER)
+    kpi(cc[1], int((view["class_solexs"].str[0] == "X").sum()), "X-class", "#ef4444")
+    kpi(cc[2], int((view["class_solexs"].str[0] == "M").sum()), "M-class", "#fb923c")
+    kpi(cc[3], f'{view["duration_s"].median()/60:.1f}m' if len(view) else "—",
+        "median duration", AMBER)
     st.write("")
 
     show = view[["flare_id", "start_time", "peak_time", "end_time",
@@ -261,7 +295,6 @@ with tab_cat:
                        cat.to_csv(index=False).encode(),
                        "tejas_solexs_flares.csv", "text/csv")
 
-    # Class distribution
     dist = cat["class_solexs"].str[0].value_counts().reindex(letters).fillna(0)
     bar = go.Figure(go.Bar(x=letters, y=dist.values,
                            marker_color=[CLASS_COLOR[c] for c in letters]))
@@ -277,10 +310,9 @@ with tab_cat:
 # TAB 3 — VALIDATION & SCIENCE
 # ======================================================================
 with tab_sci:
-    st.subheader("How good is it? — validated against GOES ground truth")
+    st.subheader("Validation against GOES ground truth")
 
     cL, cR = st.columns(2)
-    # Calibration scatter
     valid = cat.dropna(subset=["flux_goes"])
     sc = go.Figure()
     sc.add_trace(go.Scatter(
@@ -288,17 +320,18 @@ with tab_sci:
         marker=dict(size=7, color=[cls_color(c) for c in valid["class_goes"]],
                     line=dict(color="#0a0e17", width=.5), opacity=.85),
         name="flares"))
-    pc = val["peak_calibration"]
-    xs = np.logspace(np.log10(valid["peak_counts"].min()),
-                     np.log10(valid["peak_counts"].max()), 50)
-    ys = 10 ** (pc["intercept"] + pc["slope"] * np.log10(xs))
-    sc.add_trace(go.Scatter(x=xs, y=ys, mode="lines",
-                            line=dict(color=CYAN, width=2, dash="dash"),
-                            name=f'fit  r={pc["r"]:.3f}'))
+    if len(valid) and pc:
+        xs = np.logspace(np.log10(valid["peak_counts"].min()),
+                         np.log10(valid["peak_counts"].max()), 60)
+        ys = eval_calib_curve(pc, xs)
+        method_tag = pc.get("method", "calibration")
+        sc.add_trace(go.Scatter(x=xs, y=ys, mode="lines",
+                                line=dict(color=CYAN, width=2, dash="dash"),
+                                name=f'{method_tag} fit  r={pc.get("r", 0.0):.3f}'))
     sc.update_layout(height=380, paper_bgcolor="rgba(0,0,0,0)",
                      plot_bgcolor="rgba(0,0,0,0)", font=dict(color=TEXT),
                      margin=dict(l=10, r=10, t=40, b=10),
-                     title="SoLEXS counts → GOES flux calibration",
+                     title=f'SoLEXS counts → GOES flux ({pc.get("n", len(valid))} aligned)',
                      legend=dict(orientation="h", y=1.15),
                      xaxis=dict(title="SoLEXS peak counts", type="log",
                                 gridcolor=GRID),
@@ -306,11 +339,9 @@ with tab_sci:
                                 gridcolor=GRID))
     cL.plotly_chart(sc, use_container_width=True, config={"displayModeBar": False})
 
-    # Recovery by class
-    rec = val["recovery"]["by_class"]
-    classes = [c for c in ["C", "M", "X"] if c in rec]
-    recovered = [rec[c][0] for c in classes]
-    missed = [rec[c][1] - rec[c][0] for c in classes]
+    classes = [c for c in ["C", "M", "X"] if c in rec_by_class]
+    recovered = [rec_by_class[c][0] for c in classes]
+    missed = [rec_by_class[c][1] - rec_by_class[c][0] for c in classes]
     rb = go.Figure()
     rb.add_trace(go.Bar(x=classes, y=recovered, name="recovered",
                         marker_color="#34d399"))
@@ -320,19 +351,66 @@ with tab_sci:
                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                      font=dict(color=TEXT), margin=dict(l=10, r=10, t=40, b=10),
                      title=f'Recovery of catalogued flares '
-                           f'({val["recovery"]["recall_overall"]*100:.0f}% overall)',
+                           f'({rec_block.get("recall_overall", 0.0)*100:.0f}% overall)',
                      legend=dict(orientation="h", y=1.15),
                      xaxis=dict(gridcolor=GRID), yaxis=dict(gridcolor=GRID))
     cR.plotly_chart(rb, use_container_width=True, config={"displayModeBar": False})
 
     m1, m2, m3 = st.columns(3)
-    kpi(m1, f'{val["goes_letter_class_agreement"]*100:.0f}%',
-        "SoLEXS↔GOES class agreement", AMBER)
-    kpi(m2, f'{val["minute_correlation_r"]:.2f}',
+    kpi(m1, f"{agreement * 100:.1f}%", agree_label, AMBER)
+    kpi(m2, f'{val.get("minute_correlation_r", 0.0):.2f}',
         "minute-level correlation r", MAGENTA)
-    kpi(m3, f'{val["recovery"]["by_class"].get("X",[0,0])[0]}/'
-        f'{val["recovery"]["by_class"].get("X",[0,0])[1]}',
+    kpi(m3, f'{rec_by_class.get("X", [0, 0])[0]}/'
+        f'{rec_by_class.get("X", [0, 0])[1]}',
         "X-class flares recovered", "#34d399")
+
+    # Out-of-sample per-class calibration recall & confusion matrix (when available)
+    oos = val.get("out_of_sample") or val.get("calibration_oos") or {}
+    per_class = (
+        oos.get("per_class_recall")
+        or oos.get("by_class_accuracy")
+        or oos.get("by_class_recall")
+        or val.get("per_class_recall")
+        or val.get("by_class_accuracy")
+    )
+    if per_class:
+        st.markdown("#### Per-class calibration recall" + (" (out-of-sample)" if is_oos else ""))
+        rows = []
+        for cls in ["B", "C", "M", "X"]:
+            if cls not in per_class:
+                continue
+            entry = per_class[cls]
+            if isinstance(entry, dict):
+                rows.append({
+                    "Class": cls,
+                    "Recall": f'{float(entry.get("recall", entry.get("accuracy", 0.0))) * 100:.1f}%',
+                    "Correct": entry.get("correct", entry.get("n_correct", "—")),
+                    "Total": entry.get("total", entry.get("n_total", "—")),
+                })
+            elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                total = entry[1]
+                recall = (entry[0] / total * 100) if total else 0.0
+                rows.append({"Class": cls, "Recall": f"{recall:.1f}%",
+                             "Correct": entry[0], "Total": total})
+            else:
+                rows.append({"Class": cls, "Recall": f"{float(entry) * 100:.1f}%",
+                             "Correct": "—", "Total": "—"})
+        if rows:
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    conf = oos.get("confusion_matrix") or val.get("confusion_matrix")
+    if isinstance(conf, dict) and conf:
+        st.markdown("#### Class confusion matrix" + (" (out-of-sample)" if is_oos else ""))
+        if "labels" in conf and "matrix" in conf:
+            lbls = conf["labels"]
+            cm_df = pd.DataFrame(
+                conf["matrix"],
+                index=[f"True {c}" for c in lbls],
+                columns=[f"Pred {c}" for c in lbls],
+            )
+            st.dataframe(cm_df, use_container_width=True)
+        else:
+            st.dataframe(pd.DataFrame(conf).T.fillna(0).astype(int), use_container_width=True)
 
     st.info("**Data-quality note:** the 2024-10-02 SoLEXS L1 file shares ~21 % of "
             "its high-count samples with 2024-10-01 (including an identical 23 655-"

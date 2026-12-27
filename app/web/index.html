@@ -6,9 +6,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#d9d9d4" />
   <title>TEJAS · Solar Intelligence</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.css" />
-  <link rel="stylesheet" href="css/style.css?v=2.3" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=2.7" />
+  <script src="vendor/three.min.js"></script>
+  <script src="vendor/GLTFLoader.js"></script>
+  <script src="vendor/CopyShader.js"></script>
+  <script src="vendor/LuminosityHighPassShader.js"></script>
+  <script src="vendor/EffectComposer.js"></script>
+  <script src="vendor/RenderPass.js"></script>
+  <script src="vendor/ShaderPass.js"></script>
+  <script src="vendor/UnrealBloomPass.js"></script>
 </head>
 
 <body>
@@ -59,12 +65,19 @@
           </svg>
           <span>Models</span>
         </a>
+        <a class="nav-item" href="#climate">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v5l3 2"></path>
+          </svg>
+          <span>10–50 Yr</span>
+        </a>
       </nav>
 
       <div class="sidebar-spacer"></div>
       <div class="mission-mini">
         <span class="mini-orbit"><i></i></span>
-        <div><b>L1 link active</b><small id="coverageMini">Loading coverage</small></div>
+        <div><b>L1 link active</b><small id="coverageMini">Loading coverage…</small></div>
       </div>
       <div class="side-foot">Solar intelligence<br>without the noise.</div>
     </aside>
@@ -78,7 +91,11 @@
             <h1>Solar Intelligence</h1>
           </div>
           <div class="topbar-actions">
-            <div class="status-pill"><span class="status-dot"></span><span id="statusText">Monitoring nominally</span>
+            <div class="live-mode-switch" role="tablist" aria-label="Telemetry source">
+              <button type="button" class="live-mode-btn active" id="modeArchiveBtn">Aditya-L1 Archive</button>
+              <button type="button" class="live-mode-btn" id="modeLiveBtn"><i class="live-dot"></i>Live Now</button>
+            </div>
+            <div class="status-pill"><span class="status-dot"></span><span id="statusText">Loading telemetry…</span>
             </div>
             <div class="date-pill">
               <svg viewBox="0 0 24 24">
@@ -95,17 +112,16 @@
           <div class="hero-copy">
             <span class="eyebrow">Aditya-L1 · SoLEXS + HEL1OS</span>
             <h2>See the signal.<br><em>Understand the flare.</em></h2>
-            <p>A unified view of soft and hard X-ray observations, cross-calibrated against GOES and evaluated with
-              time-aware forecasting.</p>
+            <p>Track solar flares and get 30-minute warnings using Aditya-L1 X-ray data, checked against NOAA GOES.</p>
             <div class="hero-actions">
               <a class="primary-btn" href="#observations">Explore observations <span>↘</span></a>
-              <span class="coverage-note"><i></i><span id="coverageText">37 observing days</span></span>
+              <span class="coverage-note"><i></i><span id="coverageText">Loading…</span></span>
             </div>
           </div>
           <div class="hero-outlook solar-status-card">
             <div class="outlook-top">
               <span>Solar Activity Status</span>
-              <span class="status-badge badge-green" id="systemStatusBadge">System: Nominal</span>
+              <span class="status-badge badge-green" id="systemStatusBadge">SYSTEM: NOMINAL</span>
             </div>
             <div class="status-grid">
               <div class="status-grid-item">
@@ -120,17 +136,17 @@
                 </div>
               </div>
               <div class="status-grid-item">
-                <span class="status-label">Forecast (60m)</span>
+                <span class="status-label" id="forecastHorizonLabel">Forecast (—)</span>
                 <span class="status-value-bold" id="forecastProbVal">--%</span>
               </div>
             </div>
             <div class="outlook-rule"></div>
             <div class="outlook-bottom">
               <div><small class="tooltip-trigger"
-                  data-tooltip="Area Under the Receiver Operating Characteristic curve - a score of 1.0 is perfect prediction.">Model
-                  AUC</small><b id="outlookAuc">— AUC</b></div>
+                  data-tooltip="How well the forecast ranks flare risk before onset (1.0 = perfect, 0.5 = random).">Forecast
+                  score</small><b id="outlookAuc">— AUC</b></div>
               <div><small class="tooltip-trigger"
-                  data-tooltip="Median amount of time between forecast alert and actual flare onset.">Median
+                  data-tooltip="Typical minutes of warning before a flare begins.">Typical
                   warning</small><b id="outlookLead">— min</b></div>
             </div>
             <svg class="outlook-wave" viewBox="0 0 360 90" preserveAspectRatio="none" aria-hidden="true">
@@ -152,19 +168,15 @@
               <h3>X-ray activity timeline</h3>
             </div>
             <div class="card-actions">
+              <div class="hz-track-switch" role="tablist" aria-label="Forecast track horizon">
+                <button type="button" class="hz-btn active" id="hzTrack30m" data-hz="30m">30m X-ray</button>
+                <button type="button" class="hz-btn" id="hzTrack6h" data-hz="6h">6h +SHARP</button>
+                <button type="button" class="hz-btn" id="hzTrack12h" data-hz="12h">12h +SHARP</button>
+              </div>
               <span class="data-chip"><i class="soft"></i><span class="tooltip-trigger"
                   data-tooltip="Low-energy solar X-ray detector onboard Aditya-L1.">SoLEXS</span></span>
               <span class="data-chip"><i class="hard"></i><span class="tooltip-trigger"
                   data-tooltip="High-energy solar X-ray detector onboard Aditya-L1.">HEL1OS</span></span>
-
-              <div class="view-toggle"
-                style="display: flex; gap: 8px; margin-right: 12px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
-                <button id="viewGraphBtn" class="data-chip"
-                  style="cursor: pointer; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #fff;">Graph</button>
-                <button id="viewPieBtn" class="data-chip"
-                  style="cursor: pointer; border: 1px solid transparent; background: transparent; color: rgba(255,255,255,0.6);">Pie
-                  Chart</button>
-              </div>
               <button class="icon-btn expand-btn" data-expand="chartLight" aria-label="Expand X-ray activity chart"
                 title="Expand chart">
                 <svg class="expand-icon" viewBox="0 0 24 24">
@@ -229,40 +241,29 @@
           </div>
 
           <div class="chart chart-large" id="chartLight"></div>
-          <div class="chart chart-large" id="chartPie" style="display: none;"></div>
 
-          <!-- Chart Reading Guide -->
+          <!-- Chart Reading Guide (colors match ECharts series exactly) -->
           <div class="chart-guide">
-            <h4 class="guide-title">Legends</h4>
             <div class="guide-items">
-              <div class="guide-item">
-                <span class="guide-bullet bullet-spike"></span>
-                <span class="guide-text">Every spike represents solar activity</span>
-              </div>
-              <div class="guide-item">
-                <span class="guide-bullet bullet-height"></span>
-                <span class="guide-text">Larger spikes indicate stronger flares</span>
-              </div>
               <div class="guide-item">
                 <span class="guide-bullet bullet-solexs"></span>
                 <span class="guide-text"><span class="tooltip-trigger"
-                    data-tooltip="Low-energy solar X-ray detector onboard Aditya-L1.">Blue = SoLEXS</span></span>
+                    data-tooltip="Soft X-ray count rate from Aditya-L1 SoLEXS.">SoLEXS · Soft X-rays</span></span>
               </div>
               <div class="guide-item">
                 <span class="guide-bullet bullet-hel1os"></span>
                 <span class="guide-text"><span class="tooltip-trigger"
-                    data-tooltip="High-energy solar X-ray detector onboard Aditya-L1.">Green = HEL1OS</span></span>
+                    data-tooltip="Hard X-ray count rate from Aditya-L1 HEL1OS.">HEL1OS · Hard X-rays</span></span>
               </div>
               <div class="guide-item">
                 <span class="guide-bullet bullet-goes"></span>
                 <span class="guide-text"><span class="tooltip-trigger"
-                    data-tooltip="Reference solar X-ray flux used worldwide for flare classification.">Yellow = GOES
-                    Flux</span></span>
+                    data-tooltip="GOES-18 reference 1–8Å flux (W/m²).">GOES · Reference flux</span></span>
               </div>
               <div class="guide-item">
                 <span class="guide-bullet bullet-forecast"></span>
                 <span class="guide-text"><span class="tooltip-trigger"
-                    data-tooltip="Probability of significant flare activity.">Red = TEJAS Forecast Risk</span></span>
+                    data-tooltip="Chance of a major (M+) flare starting soon (0–1).">Forecast risk (0–1)</span></span>
               </div>
             </div>
           </div>
@@ -273,11 +274,16 @@
           <div class="swc-header">
             <div class="swc-header-left">
               <span class="swc-label">3D SOLAR VIEW</span>
-              <span class="swc-subtitle">Real-time flare visualization</span>
+              <span class="swc-subtitle" id="solarSubtitle">Sun · Aditya-L1 · Earth</span>
             </div>
             <div class="swc-header-right">
+              <div class="swc-mode-switch" role="tablist" aria-label="3D view mode">
+                <button type="button" class="swc-mode-btn active" id="solarModeSun" data-mode="sun">Sun</button>
+                <button type="button" class="swc-mode-btn" id="solarModeSystem" data-mode="system">L1 System</button>
+              </div>
+              <button type="button" class="swc-pulse-btn" id="solarDemoFlareBtn" title="Trigger sample M/X flare wave">Flare</button>
               <div class="swc-autorotate">
-                <span class="swc-toggle-label">Auto-rotate</span>
+                <span class="swc-toggle-label">Rotate</span>
                 <label class="swc-toggle-switch">
                   <input type="checkbox" id="autoRotateToggle" checked>
                   <span class="swc-toggle-thumb"></span>
@@ -295,18 +301,21 @@
           <div class="swc-canvas-wrapper" id="solarCanvasWrapper">
             <canvas id="solarCanvas"></canvas>
             <div class="swc-flare-overlay" id="solarFlareOverlay"></div>
+            <div class="swc-system-legend" id="solarSystemLegend">
+              <span>Sun</span><i>→</i><span>Aditya-L1 (L1)</span><i>→</i><span>Earth</span>
+            </div>
             <div class="swc-zoom-badge" id="solarZoomBadge">1.0×</div>
           </div>
 
           <div class="swc-stats-row">
             <div class="swc-stat">
-              <span class="swc-stat-label">Solar rotation</span>
-              <span class="swc-stat-value" id="solarRotationVal">215.7°</span>
+              <span class="swc-stat-label">Carrington lon.</span>
+              <span class="swc-stat-value" id="solarRotationVal">—</span>
             </div>
             <div class="swc-stat-divider"></div>
             <div class="swc-stat" style="text-align:right">
               <span class="swc-stat-label">Active region</span>
-              <span class="swc-stat-value" id="activeRegionVal">AR 13664</span>
+              <span class="swc-stat-value" id="activeRegionVal">—</span>
             </div>
           </div>
 
@@ -318,8 +327,8 @@
               <div class="swc-flare-col">
                 <span class="swc-flare-label">Detected flare</span>
                 <div class="swc-flare-val">
-                  <span class="swc-flare-class" id="solarFlareClass">C2.3</span>
-                  <span class="swc-flare-type" id="solarFlareType">Moderate</span>
+                  <span class="swc-flare-class" id="solarFlareClass">—</span>
+                  <span class="swc-flare-type" id="solarFlareType">Quiet</span>
                 </div>
               </div>
               <div class="swc-flare-col">
@@ -371,16 +380,7 @@
           <div class="card-head">
             <div><span class="card-kicker">Event composition</span>
               <h3>Flares by GOES class</h3>
-              <p class="card-subtitle">A = weakest → X = strongest solar flares</p>
-            </div>
-
-            <div class="view-toggle"
-              style="display: flex; gap: 8px; margin-right: 12px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
-              <button id="viewGraphBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #fff;">Graph</button>
-              <button id="viewPieBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid transparent; background: transparent; color: rgba(255,255,255,0.6);">Pie
-                Chart</button>
+              <p class="card-subtitle">A = weakest → X = strongest</p>
             </div>
             <button class="icon-btn expand-btn" data-expand="chartDist" aria-label="Expand class distribution chart"
               title="Expand chart">
@@ -399,15 +399,6 @@
             <div><span class="card-kicker">Instrument agreement</span>
               <h3>SoLEXS → GOES calibration</h3>
             </div>
-
-            <div class="view-toggle"
-              style="display: flex; gap: 8px; margin-right: 12px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
-              <button id="viewGraphBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #fff;">Graph</button>
-              <button id="viewPieBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid transparent; background: transparent; color: rgba(255,255,255,0.6);">Pie
-                Chart</button>
-            </div>
             <button class="icon-btn expand-btn" data-expand="chartCalib" aria-label="Expand calibration chart"
               title="Expand chart">
               <svg class="expand-icon" viewBox="0 0 24 24">
@@ -415,26 +406,17 @@
               </svg>
             </button>
           </div>
-          <div class="correlation"><strong id="calR">—</strong><span>Peak correlation<br><small>325 aligned
-                events</small></span></div>
+          <div class="correlation"><strong id="calR">—</strong><span>Peak correlation<br><small id="calAlignedN">— aligned events</small></span></div>
           <div class="chart chart-medium" id="chartCalib"></div>
+          <div id="calibSummary" class="calib-summary"></div>
         </article>
 
-        <!-- Forecast skill by horizon (restored to normal span 4 card inside observations) -->
+        <!-- Forecast skill by horizon -->
         <article class="card chart-card reveal" data-chart-card="chartForecast" id="forecasting">
           <div class="card-head">
             <div><span class="card-kicker">Time-aware validation</span>
               <h3>Forecast skill by horizon</h3>
-              <p class="card-subtitle">Higher AUC = better flare detection. Precision = how often alerts are real.</p>
-            </div>
-
-            <div class="view-toggle"
-              style="display: flex; gap: 8px; margin-right: 12px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
-              <button id="viewGraphBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #fff;">Graph</button>
-              <button id="viewPieBtn" class="data-chip"
-                style="cursor: pointer; border: 1px solid transparent; background: transparent; color: rgba(255,255,255,0.6);">Pie
-                Chart</button>
+              <p class="card-subtitle">Alert accuracy from 15 min to 2 hours ahead.</p>
             </div>
             <button class="icon-btn expand-btn" data-expand="chartForecast" aria-label="Expand forecast chart"
               title="Expand chart">
@@ -460,8 +442,7 @@
               </div>
               <div id="mcBars" class="mc-bars"></div>
               <div class="model-note"><span>P</span>
-                <p>Live probability of a C/M/X-class flare onset within the forecast horizon. Updates as the campaign
-                  replays.</p>
+                <p id="mcNoteText">Live chance of each flare size starting soon. Larger classes never exceed smaller ones.</p>
               </div>
             </article>
 
@@ -485,24 +466,50 @@
           </div>
           <div style="text-align: center; margin: 20px 0 0;">
             <button id="forecastDropdownBtn" class="primary-btn"
-              style="background: #111; color: #fff; border: none; box-shadow: 0 18px 34px rgba(16,16,15,.22);">Show more
-              forecast tabs <span
+              style="background: #111; color: #fff; border: none; box-shadow: 0 18px 34px rgba(16,16,15,.22); width: auto; min-width: fit-content; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 24px; height: auto;"><span class="fd-label">Show more forecast tabs</span><span class="fd-arrow"
                 style="display:inline-block; transition: transform 0.3s var(--ease);">↓</span></button>
           </div>
         </div>
 
-        <!-- Model comparison (restored to observations grid, span 12) -->
+        <!-- Model comparison (span 12) -->
         <article class="card models-card reveal" id="models" style="grid-column: 1 / -1;">
           <div class="card-head">
             <div><span class="card-kicker">Benchmark</span>
               <h3>Model comparison</h3>
             </div>
-            <span class="verified-badge">Chronological split</span>
+            <span class="verified-badge" id="modelSplitBadge">Purged chronological split</span>
           </div>
           <div class="leaderboard" id="leaderboard"></div>
-          <div class="model-note"><span>01</span>
-            <p>The simplest model wins here. Logistic regression remains the production choice until more independent
-              flare events are available.</p>
+          <div class="model-note"><span id="modelNoteBadge">01</span>
+            <p id="modelNoteText">Loading leak-free benchmark summary…</p>
+          </div>
+        </article>
+
+        <!-- Long-Term Space Climate Forecast: 10-Year & 50-Year Solar Cycle Outlook -->
+        <article class="card chart-card reveal" data-chart-card="chartClimate" id="climate" style="grid-column: 1 / -1;">
+          <div class="card-head">
+            <div>
+              <span class="card-kicker">Space climate · Solar Cycles 25 → 29</span>
+              <h3>Long-term solar cycle &amp; flare outlook</h3>
+              <p class="card-subtitle">Statistical flare-rate forecast from 277 years of NOAA/SILSO sunspot data + 500-simulation Hathaway Monte Carlo. Uncertainty widens honestly across future cycles.</p>
+            </div>
+            <div class="card-actions">
+              <div class="climate-toggle" role="tablist" aria-label="Long-term forecast horizon">
+                <button type="button" class="climate-btn active" id="climate10Btn">10 Years (2026–2036)</button>
+                <button type="button" class="climate-btn" id="climate50Btn">50 Years (2026–2076)</button>
+              </div>
+              <button class="icon-btn expand-btn" data-expand="chartClimate" aria-label="Expand long-term forecast chart" title="Expand chart">
+                <svg class="expand-icon" viewBox="0 0 24 24">
+                  <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="climate-kpi-row" id="climateKpis"></div>
+          <div class="chart chart-large" id="chartClimate" style="height: 320px;"></div>
+          <div class="climate-cycles" id="climateCycles"></div>
+          <div class="model-note"><span>i</span>
+            <p id="climateBoundaryNote">Individual solar flares can only be predicted minutes to ~72 hours ahead. Over 10–50 years, space climate forecasts expected solar-cycle activity and flare-rate envelopes (with widening 50% and 90% confidence bands).</p>
           </div>
         </article>
       </section>
@@ -517,10 +524,9 @@
   <div class="chart-backdrop" id="chartBackdrop" aria-hidden="true"></div>
 
   <script src="vendor/echarts.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
   <script src="data/data.js"></script>
-  <script src="js/solar-view.js?v=2.1"></script>
-  <script src="js/dashboard.js?v=2.7"></script>
+  <script src="js/solar-view.js?v=5.0"></script>
+  <script src="js/dashboard.js?v=3.1"></script>
 </body>
 
 </html>

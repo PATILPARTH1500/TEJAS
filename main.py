@@ -5,6 +5,8 @@ Usage:
     python main.py forecast   # train + evaluate the forecaster (logistic/RF/LGBM)
     python main.py tcn        # GOES-pretrained temporal model (slow first run)
     python main.py compare    # head-to-head of all forecasting models
+    python main.py live       # fetch live NOAA SWPC telemetry + TEJAS M+ forecast
+    python main.py climate    # run 10-50 year space climate Monte Carlo forecast
     python main.py web        # launch the 3D-Sun command center (recommended)
     python main.py dashboard  # launch the simpler Streamlit dashboard
     python main.py days       # list available SoLEXS observation days
@@ -105,6 +107,19 @@ def _dashboard():
     subprocess.run([sys.executable, "-m", "streamlit", "run", "app/dashboard.py"])
 
 
+def _live():
+    """Fetch live NOAA SWPC telemetry and run live TEJAS M+ flare inference."""
+    import json
+    from tejas.live import fetch_live_state
+    print(json.dumps(fetch_live_state(), indent=2))
+
+
+def _climate():
+    """Run the 10-50 year Hathaway + Gleissberg Monte Carlo space climate forecast."""
+    from tejas.climate import run
+    run()
+
+
 def _days():
     from tejas.solexs import list_days
     for d in list_days():
@@ -113,8 +128,8 @@ def _days():
 
 COMMANDS = {"run": _run, "forecast": _forecast, "tcn": _tcn, "compare": _compare,
             "ensemble": _ensemble, "multiclass": _multiclass, "qpp": _qpp,
-            "sharp": _sharp, "evaluate": _evaluate, "web": _web,
-            "dashboard": _dashboard, "days": _days}
+            "sharp": _sharp, "evaluate": _evaluate, "live": _live,
+            "climate": _climate, "web": _web, "dashboard": _dashboard, "days": _days}
 
 
 def main():

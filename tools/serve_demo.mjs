@@ -58,9 +58,13 @@ function presentationIndex() {
   return readFileSync(resolve(webRoot, "index.html"), "utf8");
 }
 
-const pyExe = existsSync(resolve(".venv", "Scripts", "python.exe"))
-  ? resolve(".venv", "Scripts", "python.exe")
-  : "python";
+const pyCandidates = [
+  resolve(".venv", "Scripts", "python.exe"),
+  resolve(".venv", "bin", "python"),
+  resolve(".venv", "bin", "python3"),
+];
+const pyExe = pyCandidates.find((p) => existsSync(p))
+  ?? (process.platform === "win32" ? "python" : "python3");
 
 let liveCache = { ts: 0, body: null };
 const LIVE_TTL_MS = 60_000;

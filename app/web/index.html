@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#d9d9d4" />
   <title>TEJAS</title>
-  <link rel="stylesheet" href="css/style.css?v=2.7" />
+  <link rel="stylesheet" href="css/style.css?v=3.0" />
   <script src="vendor/three.min.js"></script>
   <script src="vendor/GLTFLoader.js"></script>
   <script src="vendor/CopyShader.js"></script>
@@ -164,8 +164,11 @@
       <section class="content-grid scroll-section" id="observations">
         <article class="card chart-card dark-card light-card reveal" data-chart-card="chartLight">
           <div class="card-head">
-            <div><span class="card-kicker">Combined observations</span>
-              <h3>X-ray activity timeline</h3>
+            <div><span class="card-kicker" id="lightCardKicker">Combined observations</span>
+              <div class="chart-title-row">
+                <h3 id="lightCardTitle">X-ray activity timeline</h3>
+                <span class="chart-live-badge" id="lightLiveBadge" hidden><i class="live-dot"></i>LIVE</span>
+              </div>
             </div>
             <div class="card-actions">
               <div class="hz-track-switch" role="tablist" aria-label="Forecast track horizon">
@@ -238,6 +241,17 @@
                 campaign</span></button>
             <input type="range" id="timeline" min="0" max="1000" value="1000" aria-label="Campaign timeline" />
             <span class="timeline-date" id="tlDate">—</span>
+          </div>
+
+          <div class="live-stream-bar" id="liveStreamBar" aria-live="polite">
+            <div class="live-stream-left">
+              <i class="live-dot"></i>
+              <span id="liveStreamStatus">Connecting to live NOAA GOES feed…</span>
+            </div>
+            <div class="live-stream-right">
+              <span id="liveRefreshText">Auto-updates every 60s</span>
+              <button type="button" class="live-refresh-btn" id="liveRefreshBtn">Refresh</button>
+            </div>
           </div>
 
           <div class="chart chart-large" id="chartLight"></div>
@@ -362,10 +376,13 @@
           </div>
         </article>
 
-        <article class="card alerts-card reveal" style="grid-column: 1 / -1;">
+        <article class="card alerts-card reveal" data-feed-card style="grid-column: 1 / -1;">
           <div class="card-head">
-            <div><span class="card-kicker">Event stream</span>
-              <h3>Recent flare activity</h3>
+            <div><span class="card-kicker" id="feedCardKicker">Event stream</span>
+              <div class="chart-title-row">
+                <h3 id="feedCardTitle">Recent flare activity</h3>
+                <span class="chart-live-badge" id="feedLiveBadge" hidden><i class="live-dot"></i>LIVE</span>
+              </div>
             </div>
             <span class="count-badge" id="feedCount">0</span>
           </div>
@@ -525,8 +542,8 @@
 
   <script src="vendor/echarts.min.js"></script>
   <script src="data/data.js"></script>
-  <script src="js/solar-view.js?v=5.0"></script>
-  <script src="js/dashboard.js?v=3.1"></script>
+  <script src="js/solar-view.js?v=5.1"></script>
+  <script src="js/dashboard.js?v=3.5"></script>
 </body>
 
 </html>

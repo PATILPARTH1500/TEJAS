@@ -3282,6 +3282,126 @@ span.flatpickr-weekday {
   display: inline-block;
 }
 
+.chart-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chart-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.chart-live-badge[hidden] {
+  display: none;
+}
+
+.chart-live-badge .live-dot {
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+.light-card.is-live {
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.alerts-card.is-live {
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.feed-card.is-live-active {
+  border-color: rgba(34, 197, 94, 0.72) !important;
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35), 0 8px 22px rgba(34, 197, 94, 0.14);
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+
+.light-card.is-live .chart-filter-row,
+.light-card.is-live .timeline-control {
+  display: none;
+}
+
+.live-stream-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: rgba(34, 197, 94, 0.08);
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  color: rgba(247, 244, 234, 0.9);
+  font-size: 12px;
+}
+
+.light-card.is-live .live-stream-bar {
+  display: flex;
+}
+
+.live-stream-left,
+.live-stream-right {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.live-stream-bar .live-dot {
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+#liveRefreshText {
+  color: rgba(247, 244, 234, 0.62);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-refresh-btn {
+  border: 1px solid rgba(247, 244, 234, 0.2);
+  background: rgba(247, 244, 234, 0.08);
+  color: #f7f4ea;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+.live-refresh-btn:hover {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(34, 197, 94, 0.48);
+}
+
+@keyframes livePulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+  }
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 2px rgba(34, 197, 94, 0.3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-live-badge .live-dot {
+    animation: none;
+  }
+}
+
 .climate-toggle {
   display: inline-flex;
   background: rgba(16, 16, 15, 0.06);

@@ -40,6 +40,7 @@
   }
 
   function provenanceLabel(conf) {
+    if (conf === 'NOAA GOES LIVE') return 'NOAA SWPC · GOES 1–8Å (Live)';
     if (conf === 'DUAL-CONFIRMED') return 'Aditya-L1 · SoLEXS + HEL1OS (Dual-Confirmed)';
     if (conf === 'HARD-ONLY') return 'Aditya-L1 · HEL1OS (Hard X-ray)';
     return 'Aditya-L1 · SoLEXS (Soft X-ray)';
@@ -586,18 +587,23 @@
     else if (letter === 'M') impact = 'Moderate Earth impact';
     else if (letter === 'X') impact = 'Severe Earth impact';
 
+    const isLiveFlare = fl.confidence === 'NOAA GOES LIVE';
     const sig = fl.sig != null ? fl.sig : 0;
     let snLabel = `${sig.toFixed(1)}σ`;
     if (sig >= 15) snLabel += ' (Extreme)';
     else if (sig >= 8) snLabel += ' (Very strong)';
     else if (sig >= 4) snLabel += ' (Strong)';
     else snLabel += ' (Moderate)';
+    const metricLabel = isLiveFlare ? 'Peak flux' : 'Detection S/N';
+    const metricValue = isLiveFlare
+      ? (fl.flux != null ? `${Number(fl.flux).toExponential(2)} W/m²` : 'NOAA catalogue')
+      : snLabel;
 
     const prov = provenanceLabel(fl.confidence);
     const arText = fl.ar ? ` · ${fl.ar}` : '';
 
     return `
-      <div class="feed-card b-${letter}">
+      <div class="feed-card b-${letter}" data-flare-id="${fl.id || ''}">
         <div class="feed-card-header">
           <div class="feed-badge c-${letter}">${fl.cls || '—'}</div>
           <h4>${desc}${arText}</h4>
@@ -616,8 +622,8 @@
             <span class="val impact-${letter}">${impact}</span>
           </div>
           <div class="feed-grid-item">
-            <span class="lbl">Detection S/N</span>
-            <span class="val">${snLabel}</span>
+            <span class="lbl">${metricLabel}</span>
+            <span class="val">${metricValue}</span>
           </div>
           <div class="feed-grid-item full-width">
             <span class="lbl">Provenance</span>
@@ -1027,7 +1033,16 @@
 
       lightChart.setOption({
         series: [
-          { data: originalLight.t.map((t, i) => [t, positive(originalLight.counts[i])]) },
+          {
+            data: originalLight.t.map((t, i) => [t, positive(originalLight.counts[i])]),
+            markLine: {
+              silent: true,
+              symbol: 'none',
+              label: { show: false },
+              lineStyle: { color: 'rgba(247,244,234,.72)', width: 1.4 },
+              data: [],
+            }
+          },
           { data: hasHard ? originalLight.t.map((t, i) => [t, positive(originalLight.hard[i])]) : [] },
           { data: originalLight.t.map((t, i) => [t, positive(originalLight.xrsb[i])]) },
           { data: originalFcurve.map(([ms, p]) => [new Date(ms).toISOString(), p]) }
@@ -1476,25 +1491,234 @@
   (function initLiveMode() {
     const btnArch = $('modeArchiveBtn');
     const btnLive = $('modeLiveBtn');
+    const lightCard = document.querySelector('[data-chart-card="chartLight"]');
+    const lightCardKicker = $('lightCardKicker');
+    const lightCardTitle = $('lightCardTitle');
+    const lightLiveBadge = $('lightLiveBadge');
+    const feedCard = document.querySelector('[data-feed-card]');
+    const feedCardKicker = $('feedCardKicker');
+    const feedCardTitle = $('feedCardTitle');
+    const feedLiveBadge = $('feedLiveBadge');
+    const liveStreamStatus = $('liveStreamStatus');
+    const liveRefreshText = $('liveRefreshText');
+    const liveRefreshBtn = $('liveRefreshBtn');
     if (!btnArch || !btnLive) return;
 
+    let activeLiveFlareId = null;
+    function highlightLiveFlare(fl) {
+      if (!fl) return;
+      activeLiveFlareId = fl.id || null;
+      if ($('activeClass')) {
+        $('activeClass').textContent = fl.cls || '—';
+        $('activeClass').style.color = classColor[fl.letter] || '#10100f';
+      }
+      if ($('activeLabel')) {
+        $('activeLabel').textContent = `Live NOAA · ${fl.id || 'Event'} · ${shortDate(fl.t)}`;
+      }
+      if (feedEl) {
+        feedEl.querySelectorAll('.feed-card.is-live-active').forEach(el => el.classList.remove('is-live-active'));
+        if (fl.id) {
+          const target = feedEl.querySelector(`.feed-card[data-flare-id="${fl.id}"]`);
+          if (target) target.classList.add('is-live-active');
+        }
+      }
+    }
+
+    const LIVE_POLL_S = 60;
+    const LIVE_SWEEP_MS = 45000;
     let liveTimer = null;
+    let liveCountdownTimer = null;
+    let liveSweepRaf = null;
+    let liveSweepLastFrame = null;
+    let liveSweepLastDraw = 0;
+    let liveSweepStartMs = 0;
+    let liveSweepEndMs = 0;
+    let liveSweepCurMs = 0;
+    let liveSweepPrevMs = 0;
+    let liveSweepFlares = [];
+    let liveSweepTopAr = null;
+    let liveSecondsLeft = LIVE_POLL_S;
+    let lastLiveFlareKey = null;
+    let inLiveMode = false;
+
+    function stopLiveSweep() {
+      if (liveSweepRaf !== null) {
+        cancelAnimationFrame(liveSweepRaf);
+        liveSweepRaf = null;
+      }
+      liveSweepLastFrame = null;
+    }
+
+    function drawLivePointer(ms) {
+      const lbl = new Date(ms).toISOString().slice(5, 16).replace('T', ' ') + ' UTC';
+      lightChart.setOption({
+        series: [{
+          markLine: {
+            silent: true,
+            symbol: ['none', 'circle'],
+            symbolSize: [0, 6],
+            animation: false,
+            lineStyle: { color: '#4ade80', width: 1.8, type: 'solid', opacity: 0.9 },
+            itemStyle: { color: '#4ade80' },
+            label: {
+              show: true,
+              position: 'end',
+              formatter: lbl,
+              color: '#0d1410',
+              backgroundColor: '#4ade80',
+              padding: [2, 6],
+              borderRadius: 4,
+              fontSize: 9.5,
+              fontWeight: 700,
+              distance: 6,
+            },
+            data: [{ xAxis: new Date(ms).toISOString() }],
+          }
+        }]
+      });
+    }
+
+    function liveSweepTick(now) {
+      if (!inLiveMode || liveSweepEndMs <= liveSweepStartMs) {
+        liveSweepRaf = null;
+        return;
+      }
+      if (liveSweepLastFrame === null) {
+        liveSweepLastFrame = now;
+        drawLivePointer(liveSweepCurMs);
+        liveSweepRaf = requestAnimationFrame(liveSweepTick);
+        return;
+      }
+      const elapsed = Math.min(250, now - liveSweepLastFrame);
+      liveSweepLastFrame = now;
+      const spanMs = liveSweepEndMs - liveSweepStartMs;
+      const nextMs = liveSweepCurMs + (spanMs / LIVE_SWEEP_MS) * elapsed;
+
+      if (nextMs > liveSweepEndMs) {
+        liveSweepPrevMs = liveSweepStartMs;
+        liveSweepCurMs = liveSweepStartMs;
+      } else {
+        liveSweepPrevMs = liveSweepCurMs;
+        liveSweepCurMs = nextMs;
+      }
+
+      // Sync 3D Sun & Recent flare activity as the moving pointer crosses each live flare peak
+      if (liveSweepFlares.length) {
+        for (const fl of liveSweepFlares) {
+          const fms = fl._ms;
+          if (fms > liveSweepPrevMs && fms <= liveSweepCurMs) {
+            highlightLiveFlare(fl);
+            if (window.triggerSolarFlare) {
+              const arLabel = liveSweepTopAr ? `${liveSweepTopAr.ar} (${liveSweepTopAr.magClass})` : 'No numbered AR';
+              window.triggerSolarFlare(fl.cls, {
+                startTime: shortClock(fl.start || fl.t),
+                peakTime: shortClock(fl.t),
+                duration: fl.durMin != null ? fl.durMin : null,
+                solarRotation: carringtonLongitude(fms),
+                activeRegion: arLabel,
+                lon: liveSweepTopAr ? liveSweepTopAr.lon : undefined,
+                lat: liveSweepTopAr ? liveSweepTopAr.lat : undefined,
+              });
+            }
+            break;
+          }
+        }
+      }
+
+      if (now - liveSweepLastDraw >= 120) {
+        liveSweepLastDraw = now;
+        drawLivePointer(liveSweepCurMs);
+      }
+      liveSweepRaf = requestAnimationFrame(liveSweepTick);
+    }
+
+    function startLiveSweep(tArr, flaresArr, topAr) {
+      if (!tArr || tArr.length < 2) return;
+      const sMs = Date.parse(tArr[0]);
+      const eMs = Date.parse(tArr[tArr.length - 1]);
+      if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return;
+
+      const wasRunning = liveSweepRaf !== null;
+      liveSweepStartMs = sMs;
+      liveSweepEndMs = eMs;
+      liveSweepTopAr = topAr || null;
+      liveSweepFlares = (flaresArr || [])
+        .map(f => ({ ...f, _ms: Date.parse(f.t) }))
+        .filter(f => Number.isFinite(f._ms) && f._ms >= sMs && f._ms <= eMs);
+
+      if (!wasRunning || liveSweepCurMs < sMs || liveSweepCurMs > eMs) {
+        liveSweepPrevMs = sMs;
+        liveSweepCurMs = sMs;
+        liveSweepLastFrame = null;
+        liveSweepLastDraw = 0;
+        drawLivePointer(liveSweepCurMs);
+        liveSweepRaf = requestAnimationFrame(liveSweepTick);
+      }
+    }
+
+    function setLightCardLive(isLive, updatedUtc, showBadge = isLive) {
+      if (lightCard) lightCard.classList.toggle('is-live', isLive);
+      if (lightLiveBadge) lightLiveBadge.hidden = !(isLive && showBadge);
+      if (lightCardTitle) {
+        lightCardTitle.textContent = isLive ? 'Live X-ray activity timeline' : 'X-ray activity timeline';
+      }
+      if (lightCardKicker) {
+        lightCardKicker.textContent = isLive
+          ? `Live NOAA SWPC telemetry${updatedUtc ? ` · updated ${updatedUtc} UTC` : ''}`
+          : 'Combined observations';
+      }
+      if (feedCard) feedCard.classList.toggle('is-live', isLive);
+      if (feedLiveBadge) feedLiveBadge.hidden = !(isLive && showBadge);
+      if (feedCardTitle) {
+        feedCardTitle.textContent = isLive ? 'Live flare activity' : 'Recent flare activity';
+      }
+      if (feedCardKicker) {
+        feedCardKicker.textContent = isLive
+          ? `Live NOAA SWPC 7-day stream${updatedUtc ? ` · updated ${updatedUtc} UTC` : ''}`
+          : 'Event stream';
+      }
+    }
+
+    function startLiveCountdown() {
+      clearInterval(liveCountdownTimer);
+      liveSecondsLeft = LIVE_POLL_S;
+      if (liveRefreshText) liveRefreshText.textContent = `Auto-updates in ${liveSecondsLeft}s`;
+      liveCountdownTimer = setInterval(() => {
+        if (!inLiveMode) return;
+        liveSecondsLeft = liveSecondsLeft > 1 ? liveSecondsLeft - 1 : LIVE_POLL_S;
+        if (liveRefreshText) liveRefreshText.textContent = `Auto-updates in ${liveSecondsLeft}s`;
+      }, 1000);
+    }
 
     async function loadLiveTelemetry() {
       if ($('statusText')) $('statusText').textContent = 'Fetching live NOAA SWPC…';
+      if (liveStreamStatus && !lightCard?.querySelector('.live-stream-bar')?.dataset.loaded) {
+        liveStreamStatus.textContent = 'Connecting to live NOAA GOES feed…';
+      }
       try {
         const res = await fetch('/api/live', { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const live = await res.json();
         if (live.error) throw new Error(live.error);
+        if (!inLiveMode) return;
+
+        const updatedUtc = live.latestTime ? live.latestTime.slice(11, 16) : '';
+        const fluxStr = live.currentFlux != null ? Number(live.currentFlux).toExponential(2) : '';
 
         // Update hero status card with LIVE Sun telemetry & LIVE TEJAS probability
         if ($('latestClass')) $('latestClass').textContent = live.currentClass || '—';
         if ($('latestFlareDesc')) $('latestFlareDesc').textContent = `Live GOES · ${getFlareDescription(live.currentClass)}`;
         updateSolarStatus(live.probM30m);
         if ($('statusText')) $('statusText').textContent = `LIVE NOAA · ${live.currentClass} · ${live.activeRegions.length} ARs`;
-        if ($('dateRange')) $('dateRange').textContent = `LIVE 72h · updated ${live.latestTime.slice(11, 16)} UTC`;
-        if ($('clock')) $('clock').textContent = live.latestTime.slice(11, 16);
+        if ($('dateRange')) $('dateRange').textContent = `LIVE 72h · updated ${updatedUtc} UTC`;
+        if ($('clock')) $('clock').textContent = updatedUtc;
+        setLightCardLive(true, updatedUtc, true);
+        if (liveStreamStatus) {
+          liveStreamStatus.textContent = `Streaming live NOAA GOES 72h · ${live.currentClass || '—'}${fluxStr ? ` (${fluxStr} W/m²)` : ''}`;
+        }
+        const barEl = $('liveStreamBar');
+        if (barEl) barEl.dataset.loaded = '1';
+        startLiveCountdown();
 
         // Update X-ray timeline with live 3-day GOES + live TEJAS probability track
         const lt = live.light || { t: [], counts: [], xrsb: [] };
@@ -1507,19 +1731,52 @@
           ]
         });
 
-        // Update 3D Sun active region display from real NOAA Solar Regions
-        if (live.activeRegions && live.activeRegions.length) {
-          const topAr = live.activeRegions[0];
-          if ($('activeRegionVal')) $('activeRegionVal').textContent = `${topAr.ar} (${topAr.magClass})`;
+        // Sync 3D Sun model continuously with live X-ray activity & NOAA Active Regions
+        const topAr = (live.activeRegions && live.activeRegions.length) ? live.activeRegions[0] : null;
+        startLiveSweep(lt.t, live.flares, topAr);
+        const arLabel = topAr ? `${topAr.ar} (${topAr.magClass})` : 'No numbered AR';
+        const rotLabel = live.latestTime ? carringtonLongitude(Date.parse(live.latestTime)) : '—';
+        const lf = (live.flares && live.flares.length) ? live.flares[0] : null;
+        if (window.setSolarLiveState) {
+          window.setSolarLiveState({
+            currentClass: live.currentClass,
+            currentFlux: live.currentFlux,
+            solarRotation: rotLabel,
+            activeRegion: arLabel,
+            latestFlare: lf ? {
+              cls: lf.cls,
+              startTime: shortClock(lf.start || lf.t),
+              peakTime: shortClock(lf.t),
+              duration: lf.durMin != null ? lf.durMin : null,
+            } : null,
+          });
+        } else if ($('activeRegionVal')) {
+          $('activeRegionVal').textContent = arLabel;
         }
 
-    // Populate event stream with live 7-day NOAA flares + live TEJAS attribution card
-        if (live.flares && live.flares.length) {
+        // Trigger a 3D solar flare arc/wave automatically on live entry and whenever a newer flare arrives
+        if (lf && window.triggerSolarFlare) {
+          const flareKey = `${lf.t}|${lf.cls}`;
+          if (flareKey !== lastLiveFlareKey) {
+            lastLiveFlareKey = flareKey;
+            window.triggerSolarFlare(lf.cls, {
+              startTime: shortClock(lf.start || lf.t),
+              peakTime: shortClock(lf.t),
+              duration: lf.durMin != null ? lf.durMin : null,
+              solarRotation: rotLabel,
+              activeRegion: arLabel,
+              lon: topAr ? topAr.lon : undefined,
+              lat: topAr ? topAr.lat : undefined,
+            });
+          }
+        }
+
+        // Populate event stream with live 7-day NOAA flares + live TEJAS attribution card
+        if (lf) {
           $('feedCount').textContent = String(live.flares.length);
           seedFeed(live.flares);
-          const lf = live.flares[0];
-          $('activeClass').textContent = lf.cls;
-          $('activeLabel').textContent = `Live NOAA · ${shortDate(lf.t)}`;
+          const highlighted = (activeLiveFlareId && live.flares.find(f => f.id === activeLiveFlareId)) || lf;
+          highlightLiveFlare(highlighted);
         }
         if (live.probM30m != null) {
           const livePct = live.probM30m >= 0.01 ? `${(live.probM30m * 100).toFixed(1)}%` : `${(live.probM30m * 100).toFixed(2)}%`;
@@ -1551,15 +1808,35 @@
             </div>`);
         }
       } catch (err) {
+        if (!inLiveMode) return;
+        setLightCardLive(true, '', false);
+        if (liveStreamStatus) liveStreamStatus.textContent = `Live feed unavailable (${err.message}) — retrying…`;
         if ($('statusText')) $('statusText').textContent = `Live feed unavailable (${err.message})`;
+        startLiveCountdown();
       }
     }
 
     function restoreArchive() {
+      inLiveMode = false;
+      lastLiveFlareKey = null;
+      activeLiveFlareId = null;
+      stopLiveSweep();
       clearInterval(liveTimer);
+      clearInterval(liveCountdownTimer);
       liveTimer = null;
+      liveCountdownTimer = null;
+      const barEl = $('liveStreamBar');
+      if (barEl) delete barEl.dataset.loaded;
       btnArch.classList.add('active');
       btnLive.classList.remove('active');
+      setLightCardLive(false);
+      if (window.setSolarLiveState) window.setSolarLiveState(null);
+      if (latest.t && $('solarRotationVal')) {
+        $('solarRotationVal').textContent = carringtonLongitude(Date.parse(latest.t));
+      }
+      if ($('activeRegionVal')) {
+        $('activeRegionVal').textContent = latest.ar || 'Unassigned';
+      }
       if ($('dateRange')) $('dateRange').textContent = `${safe(meta.dateStart)} → ${safe(meta.dateEnd)} · ${safe(meta.nDays, 0)} days`;
       if ($('statusText')) $('statusText').textContent = `${fmtInt.format(k.nFlares || 0)} validated detections`;
       if ($('latestClass')) $('latestClass').textContent = latest.cls || '—';
@@ -1567,24 +1844,50 @@
       updateSolarStatus(initialProb);
       lightChart.setOption({
         series: [
-          { data: originalLight.t.map((t, i) => [t, positive(originalLight.counts[i])]) },
+          {
+            data: originalLight.t.map((t, i) => [t, positive(originalLight.counts[i])]),
+            markLine: {
+              silent: true,
+              symbol: 'none',
+              label: { show: false },
+              lineStyle: { color: 'rgba(247,244,234,.72)', width: 1.4 },
+              data: [],
+            }
+          },
           { data: hasHard ? originalLight.t.map((t, i) => [t, positive(originalLight.hard[i])]) : [] },
           { data: originalLight.t.map((t, i) => [t, positive(originalLight.xrsb[i])]) },
           { data: originalFcurve.map(([ms, p]) => [new Date(ms).toISOString(), p]) }
         ]
       });
       $('feedCount').textContent = fmtInt.format(flares.length);
+      if ($('activeClass')) {
+        $('activeClass').textContent = latest.cls || 'All clear';
+        $('activeClass').style.color = classColor[latest.letter] || '#10100f';
+      }
+      if ($('activeLabel')) $('activeLabel').textContent = 'Latest validated detections';
       seedFeed();
+    }
+
+    if (liveRefreshBtn) {
+      liveRefreshBtn.addEventListener('click', () => {
+        if (!inLiveMode) return;
+        loadLiveTelemetry();
+        clearInterval(liveTimer);
+        liveTimer = setInterval(loadLiveTelemetry, LIVE_POLL_S * 1000);
+      });
     }
 
     btnArch.addEventListener('click', restoreArchive);
     btnLive.addEventListener('click', () => {
+      inLiveMode = true;
+      lastLiveFlareKey = null;
       btnLive.classList.add('active');
       btnArch.classList.remove('active');
       playing = false;
+      setLightCardLive(true, '', false);
       loadLiveTelemetry();
       clearInterval(liveTimer);
-      liveTimer = setInterval(loadLiveTelemetry, 60000);
+      liveTimer = setInterval(loadLiveTelemetry, LIVE_POLL_S * 1000);
     });
   })();
 })();

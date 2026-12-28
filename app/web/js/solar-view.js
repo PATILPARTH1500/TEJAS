@@ -1001,6 +1001,7 @@
 
   // --- MAIN ANIMATION LOOP ---
   let flareDecay = 0;
+  let baselineFlare = 0;
 
   function animate() {
     if (!isVisible) { rafId = null; return; }
@@ -1105,9 +1106,13 @@
       }
     }
 
-    // Dynamic bloom & corona boost during flare
-    if (flareDecay > 0) {
-      flareDecay = Math.max(0, flareDecay - 0.0075);
+    // Dynamic bloom & corona boost during flare (or live GOES baseline)
+    if (flareDecay < baselineFlare) {
+      flareDecay = Math.min(baselineFlare, flareDecay + 0.015);
+    } else if (flareDecay > baselineFlare) {
+      flareDecay = Math.max(baselineFlare, flareDecay - 0.0075);
+    }
+    if (flareDecay > 0 || baselineFlare > 0) {
       sunMat.uniforms.flareIntensity.value = flareDecay;
       coronaSpriteMat.opacity = 0.82 + flareDecay * 0.18;
       coronaSprite.scale.setScalar(SUN_RADIUS * (3.25 + flareDecay * 0.42));
@@ -1264,6 +1269,58 @@
       if (overlay) { overlay.classList.remove('flash'); void overlay.offsetWidth; overlay.classList.add('flash'); }
     }
     if (flareData) updateFlareUI({ flareClass, ...flareData });
+  };
+
+  window.setSolarLiveState = function (state) {
+    if (!state) {
+      baselineFlare = 0;
+      sunMat.uniforms.flareIntensity.value = 0;
+      coronaSpriteMat.opacity = 0.82;
+      coronaSprite.scale.setScalar(SUN_RADIUS * 3.25);
+      if (bloomPass) bloomPass.strength = 0.72;
+      resetFlareUI();
+      return;
+    }
+
+    const cls = (state.currentClass || 'B').charAt(0).toUpperCase();
+    const baseMap = { A: 0.04, B: 0.08, C: 0.3, M: 0.6, X: 0.88 };
+    baselineFlare = baseMap[cls] ?? 0.08;
+    if (flareDecay < baselineFlare) flareDecay = baselineFlare;
+
+    const syncDot = document.getElementById('solarSyncDot');
+    const syncText = document.getElementById('solarSyncText');
+    if (syncDot) syncDot.className = 'swc-sync-dot active';
+    if (syncText) {
+      syncText.textContent = viewMode === 'system'
+        ? 'Live NOAA GOES · Sun → L1 → Earth synced'
+        : `Synced with live NOAA GOES (${state.currentClass || '—'})`;
+    }
+    if (state.solarRotation && document.getElementById('solarRotationVal')) {
+      document.getElementById('solarRotationVal').textContent = state.solarRotation;
+    }
+    if (state.activeRegion && document.getElementById('activeRegionVal')) {
+      document.getElementById('activeRegionVal').textContent = state.activeRegion;
+    }
+
+    const dotEl = document.getElementById('solarIntensityDot');
+    const intensityMap = { A: '8%', B: '18%', C: '38%', M: '68%', X: '92%' };
+    if (dotEl) dotEl.style.left = intensityMap[cls] || '12%';
+
+    if (state.latestFlare) {
+      updateFlareUI({
+        flareClass: state.latestFlare.cls,
+        startTime: state.latestFlare.startTime,
+        peakTime: state.latestFlare.peakTime,
+        duration: state.latestFlare.duration,
+        solarRotation: state.solarRotation,
+        activeRegion: state.activeRegion,
+      });
+      if (syncText) {
+        syncText.textContent = viewMode === 'system'
+          ? 'Live NOAA GOES · Sun → L1 → Earth synced'
+          : `Synced with live NOAA GOES (${state.currentClass || '—'})`;
+      }
+    }
   };
 
   window.setSolarReplayState = function (isPlaying) {

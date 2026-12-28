@@ -18,6 +18,7 @@ hardness ratio.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,8 @@ import pandas as pd
 from astropy.io import fits
 
 from .config import Config, load_config
+
+logger = logging.getLogger(__name__)
 
 _MJD_EPOCH = pd.Timestamp("1858-11-17")
 _CHUNK_RE = re.compile(r"HLS_(\d{8})_(\d{2})\d{4}_\d+sec_lev1_V(\d+)")
@@ -85,40 +88,68 @@ def _bin_series(df: pd.DataFrame, bin_s: int) -> pd.Series:
 def load_hel1os(cfg: Config | None = None, verbose: bool = True) -> pd.DataFrame:
     """Return a tidy hard X-ray series at ``bin_s`` cadence.
 
-    Columns: ``time``, ``broad`` (1.8-90 keV counts/bin, both detectors),
+    Columns: ``time``, ``broad`` (1.8-90 keV counts/bin, detector-normalized),
     ``soft`` (5-20 keV), ``hard`` (>20 keV = 20-30+30-40+40-60), the individual
-    high bands, ``broad_err`` (Poisson), and ``hr`` (hardness = hard/soft).
+    high bands, ``n_detectors`` (active CdTe detectors per bin),
+    ``broad_err`` (Poisson), and ``hr`` (hardness = hard/soft).
+
+    When only a subset of the expected CdTe detectors (typically 1 of 2) is
+    active in a time bin, counts are scaled by ``n_expected / n_active`` so
+    single-detector dropouts do not artificially halve count rates.
     """
     cfg = cfg or load_config()
     bands = cfg.hel1os["bands"]
     bin_s = cfg.hel1os["bin_s"]
+    n_expected = max(1, len(cfg.hel1os.get("detectors", ["cdte1", "cdte2"])))
     chunks = _discover_chunks(cfg)
     if not chunks:
         raise FileNotFoundError(
             f"No HEL1OS CdTe light curves under {cfg.paths['raw_hel1os']}")
 
     frames = []
+    n_failed_reads = 0
+    failed_files: list[str] = []
     for c in chunks:
-        # sum each band over the available CdTe detectors
+        # Sum each band over available CdTe detectors, normalizing for dropouts.
         band_series: dict[str, pd.Series] = {}
+        n_det_series: pd.Series | None = None
         for name, hdu in bands.items():
             parts = []
             for f in c.cdte_files:
                 try:
                     parts.append(_bin_series(_read_band(f, hdu), bin_s))
-                except Exception:
-                    continue
+                except Exception as exc:
+                    n_failed_reads += 1
+                    failed_files.append(f"{f.name}:HDU{hdu}")
+                    logger.warning(
+                        "Failed reading HEL1OS %s (HDU %s): %s", f, hdu, exc
+                    )
             if parts:
-                band_series[name] = pd.concat(parts, axis=1).sum(axis=1)
+                mat = pd.concat(parts, axis=1)
+                n_active = mat.notna().sum(axis=1)
+                raw_sum = mat.sum(axis=1, min_count=1)
+                scale = np.where(n_active > 0, n_expected / np.clip(n_active, 1, None), 1.0)
+                band_series[name] = raw_sum * scale
+                if name == "broad":
+                    n_det_series = n_active.astype("float64")
         if "broad" not in band_series:
             continue
-        df = pd.DataFrame(band_series).reset_index().rename(columns={"index": "time"})
+        df = pd.DataFrame(band_series)
+        if n_det_series is not None:
+            df["n_detectors"] = n_det_series.reindex(df.index).fillna(0.0)
+        df = df.reset_index().rename(columns={"index": "time"})
         df["date"] = c.date
         frames.append(df)
         if verbose:
             pk = df["broad"].max()
             print(f"  HEL1OS {c.date} half{c.half} v{c.version}  "
                   f"bins={len(df):>5}  broad_peak={pk:.0f}")
+
+    if not frames:
+        raise RuntimeError(
+            f"All {len(chunks)} HEL1OS chunks failed to load "
+            f"({n_failed_reads} unreadable band reads)."
+        )
 
     out = pd.concat(frames, ignore_index=True)
     out = out.drop_duplicates("time").sort_values("time").reset_index(drop=True)
@@ -133,11 +164,37 @@ def load_hel1os(cfg: Config | None = None, verbose: bool = True) -> pd.DataFrame
     out["soft"] = out.get("b_5_20", 0)
     out["broad_err"] = np.sqrt(np.clip(out["broad"], 0, None))
     out["hr"] = out["hard"] / np.clip(out["soft"], 1, None)
+    if n_failed_reads > 0:
+        logger.warning(
+            "HEL1OS loader encountered %d unreadable FITS band read(s): %s",
+            n_failed_reads, ", ".join(failed_files[:10]),
+        )
     if verbose:
         print(f"\nHEL1OS: {len(chunks)} chunks, {len(out):,} bins @ {bin_s}s, "
               f"{out['time'].min()} -> {out['time'].max()}, "
-              f"broad_peak={out['broad'].max():.0f}")
+              f"broad_peak={out['broad'].max():.0f}, "
+              f"failed_reads={n_failed_reads}")
     return out
+
+
+def load_hel1os_processed(cfg: Config | None = None,
+                          path: Path | None = None) -> pd.DataFrame:
+    """Load processed 10 s HEL1OS light curve, dropping gap-filled empty rows.
+
+    The dashboard parquet was generated via ``resample("10s").sum()``, which
+    inserted ``0.0`` counts and ``NaN`` hardness ratios across observing gaps.
+    Filtering to ``hr.notna()`` (or ``broad > 0`` if ``hr`` absent) restores the
+    true observing intervals without altering the parquet file on disk.
+    """
+    cfg = cfg or load_config()
+    pq = path or (cfg.paths["outputs"] / "processed" / "hel1os_lightcurve.parquet")
+    df = pd.read_parquet(pq)
+    df["time"] = pd.to_datetime(df["time"])
+    if "hr" in df.columns:
+        df = df[df["hr"].notna()]
+    else:
+        df = df[df["broad"].notna() & (df["broad"] > 0)]
+    return df.sort_values("time").drop_duplicates("time").reset_index(drop=True)
 
 
 def list_chunks(cfg: Config | None = None) -> list[Chunk]:

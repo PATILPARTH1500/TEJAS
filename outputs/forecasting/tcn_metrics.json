@@ -1,29 +1,71 @@
 {
-  "model": "tcn_transfer",
-  "pretrain": {
-    "goes_windows": 55432,
-    "goes_positives": 13858,
-    "goes_holdout_auc": 0.914
-  },
+  "model": "causal_tcn_multimodal_4ch_aux14",
+  "target_class": "M+",
+  "target_event": "start_time",
+  "in_channels": 4,
+  "aux_dim": 14,
+  "dilations": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32
+  ],
   "horizon_min": 30,
   "window_min": 120,
-  "split_time": "2024-10-09 07:43:15",
-  "n_test": 11041,
-  "test_positive_rate": 0.057,
+  "purge_days": 14,
+  "split": {
+    "train_end": "2025-07-01 13:50:00",
+    "val_start": "2025-07-15 13:50:00",
+    "val_end": "2026-01-04 19:14:00",
+    "test_start": "2026-01-18 19:14:00",
+    "purge_days": 14
+  },
+  "earlystop_auc": 0.758,
+  "n_val": 150692,
+  "n_test": 148566,
+  "test_positive_rate": 0.0108,
+  "threshold": 0.0137,
   "metrics_test": {
-    "TSS": 0.085,
-    "HSS": 0.091,
-    "ROC_AUC": 0.477,
-    "Brier": 0.0942,
-    "precision": 0.149,
-    "TPR_recall": 0.13,
-    "FPR": 0.045,
-    "false_alarm_ratio": 0.851,
+    "TSS": 0.499,
+    "HSS": 0.049,
+    "ROC_AUC": 0.828,
+    "PR_AUC": 0.1896,
+    "Brier": 0.00998,
+    "Brier_climatology": 0.01068,
+    "BSS": 0.0657,
+    "positive_rate": 0.0108,
+    "precision": 0.036,
+    "TPR_recall": 0.704,
+    "FPR": 0.205,
+    "false_alarm_ratio": 0.964,
     "confusion": {
-      "TP": 82,
-      "FP": 468,
-      "TN": 9943,
-      "FN": 548
+      "TP": 1129,
+      "FP": 30108,
+      "TN": 116854,
+      "FN": 475
+    },
+    "bootstrap_ci": {
+      "method": "daily_block_bootstrap",
+      "n_blocks": 147,
+      "n_resamples": 200,
+      "ROC_AUC": [
+        0.747,
+        0.894
+      ],
+      "PR_AUC": [
+        0.0433,
+        0.3756
+      ],
+      "TSS": [
+        0.339,
+        0.622
+      ],
+      "BSS": [
+        0.016,
+        0.1304
+      ]
     }
   }
 }

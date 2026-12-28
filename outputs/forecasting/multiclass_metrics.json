@@ -1,55 +1,190 @@
 {
-  "milestone": "Forecasting M2 \u2014 multi-class (low/medium/high) probabilities",
+  "milestone": "Forecasting M2 \u2014 monotonic ordinal multi-class (C+/M+/X+) onset probabilities",
+  "target_event": "start_time",
   "primary_horizon_min": 30,
-  "split_time": "2025-11-30 23:10:00",
+  "purge_days": 14,
+  "train_end": "2025-11-24 18:48:00",
+  "split_time": "2025-12-08 18:48:00",
+  "n_train": 595532,
+  "n_test": 202918,
+  "monotonicity": {
+    "method": "exact_pav_l2_projection",
+    "raw_violations": 136,
+    "raw_violation_rate": 0.00067,
+    "post_violations": 0,
+    "post_violation_rate": 0.0
+  },
   "classes": {
     "C": {
       "label": "low (C+)",
-      "n_target_peaks": 6386,
+      "n_target_onsets": 9529,
+      "n_target_peaks": 9529,
+      "n_test_positives": 39750,
       "metrics": {
-        "ROC_AUC": 0.691,
-        "PR_AUC": 0.2307,
-        "TSS": 0.251,
-        "precision": 0.188,
-        "TPR_recall": 0.532,
-        "Brier": 0.0917
+        "ROC_AUC": 0.742,
+        "PR_AUC": 0.3952,
+        "TSS": 0.278,
+        "precision": 0.391,
+        "TPR_recall": 0.448,
+        "Brier": 0.13918,
+        "Brier_climatology": 0.15752,
+        "BSS": 0.1164,
+        "bootstrap_ci": {
+          "method": "daily_block_bootstrap",
+          "n_blocks": 189,
+          "n_resamples": 200,
+          "ROC_AUC": [
+            0.719,
+            0.767
+          ],
+          "PR_AUC": [
+            0.3567,
+            0.4345
+          ],
+          "TSS": [
+            0.241,
+            0.32
+          ],
+          "BSS": [
+            0.0958,
+            0.1382
+          ]
+        }
       },
-      "threshold": 0.1329,
-      "event_recall": 0.958,
-      "median_lead_min": 27.8,
-      "false_alarms_per_day": 11.19
+      "baselines": {
+        "climatology": {
+          "Brier": 0.17267,
+          "Brier_climatology": 0.15752,
+          "BSS": -0.0962
+        },
+        "persistence": {
+          "ROC_AUC": 0.701,
+          "PR_AUC": 0.3036,
+          "TSS": 0.232,
+          "Brier": 0.14991,
+          "BSS": 0.0483
+        }
+      },
+      "threshold": 0.2768,
+      "event_recall": 0.76,
+      "median_lead_min": 27.2,
+      "fresh_onset_lead_min": 17.0,
+      "frac_already_active": 0.436,
+      "false_alarms_per_day": 4.56
     },
     "M": {
       "label": "medium (M+)",
-      "n_target_peaks": 1061,
+      "n_target_onsets": 1098,
+      "n_target_peaks": 1098,
+      "n_test_positives": 2244,
       "metrics": {
-        "ROC_AUC": 0.797,
-        "PR_AUC": 0.0876,
-        "TSS": 0.421,
-        "precision": 0.019,
-        "TPR_recall": 0.701,
-        "Brier": 0.0074
+        "ROC_AUC": 0.818,
+        "PR_AUC": 0.1798,
+        "TSS": 0.477,
+        "precision": 0.058,
+        "TPR_recall": 0.583,
+        "Brier": 0.01036,
+        "Brier_climatology": 0.01094,
+        "BSS": 0.0532,
+        "bootstrap_ci": {
+          "method": "daily_block_bootstrap",
+          "n_blocks": 189,
+          "n_resamples": 200,
+          "ROC_AUC": [
+            0.755,
+            0.878
+          ],
+          "PR_AUC": [
+            0.0651,
+            0.319
+          ],
+          "TSS": [
+            0.346,
+            0.589
+          ],
+          "BSS": [
+            0.0217,
+            0.0922
+          ]
+        }
       },
-      "threshold": 0.0098,
-      "event_recall": 0.852,
-      "median_lead_min": 29.1,
-      "false_alarms_per_day": 10.27
+      "baselines": {
+        "climatology": {
+          "Brier": 0.01168,
+          "Brier_climatology": 0.01094,
+          "BSS": -0.0679
+        },
+        "persistence": {
+          "ROC_AUC": 0.796,
+          "PR_AUC": 0.0826,
+          "TSS": 0.44,
+          "Brier": 0.01072,
+          "BSS": 0.0197
+        }
+      },
+      "threshold": 0.0181,
+      "event_recall": 0.704,
+      "median_lead_min": 27.0,
+      "fresh_onset_lead_min": 15.0,
+      "frac_already_active": 0.507,
+      "false_alarms_per_day": 2.53
     },
     "X": {
       "label": "high (X+)",
-      "n_target_peaks": 68,
+      "n_target_onsets": 67,
+      "n_target_peaks": 67,
+      "n_test_positives": 192,
       "metrics": {
-        "ROC_AUC": 0.665,
-        "PR_AUC": 0.0022,
-        "TSS": 0.324,
+        "ROC_AUC": 0.694,
+        "PR_AUC": 0.0124,
+        "TSS": 0.206,
         "precision": 0.002,
-        "TPR_recall": 0.429,
-        "Brier": 0.0005
+        "TPR_recall": 0.443,
+        "Brier": 0.00094,
+        "Brier_climatology": 0.00095,
+        "BSS": 0.0053,
+        "bootstrap_ci": {
+          "method": "daily_block_bootstrap",
+          "n_blocks": 189,
+          "n_resamples": 200,
+          "ROC_AUC": [
+            0.62,
+            0.779
+          ],
+          "PR_AUC": [
+            0.0011,
+            0.0337
+          ],
+          "TSS": [
+            -0.031,
+            0.446
+          ],
+          "BSS": [
+            -0.0012,
+            0.0171
+          ]
+        }
       },
-      "threshold": 0.001,
-      "event_recall": 0.6,
-      "median_lead_min": 22.1,
-      "false_alarms_per_day": 8.51
+      "baselines": {
+        "climatology": {
+          "Brier": 0.00095,
+          "Brier_climatology": 0.00095,
+          "BSS": -0.0014
+        },
+        "persistence": {
+          "ROC_AUC": 0.754,
+          "PR_AUC": 0.0104,
+          "TSS": 0.484,
+          "Brier": 0.00094,
+          "BSS": 0.0032
+        }
+      },
+      "threshold": 0.0007,
+      "event_recall": 0.625,
+      "median_lead_min": 17.5,
+      "fresh_onset_lead_min": 16.4,
+      "frac_already_active": 0.2,
+      "false_alarms_per_day": 4.31
     }
   }
 }

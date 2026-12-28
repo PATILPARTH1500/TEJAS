@@ -39,13 +39,14 @@ solexs:
 # Flare detection (nowcasting) — sliding background + Poisson significance
 # ----------------------------------------------------------------------
 detection:
-  smooth_window_s:        15            # boxcar smoothing of raw counts
-  background_window_s:    1800          # 30-min rolling-median quiescent background
+  smooth_window_s:        15            # causal trailing boxcar smoothing of counts
+  background_window_s:    1800          # 30-min causal rolling-quantile background
   background_quantile:    0.10          # robust background = low quantile in window
-  sigma_threshold:        5.0           # Poisson significance to OPEN a flare
-  end_sigma:              2.0           # significance to CLOSE a flare
+  background_bias_correct: true         # invert Poisson lower-quantile shift (exact 0-bias)
+  sigma_threshold:        10.0          # exact Poisson significance to OPEN a flare
+  end_sigma:              3.0           # significance to CLOSE a flare
   min_duration_s:         60            # reject blips shorter than this
-  merge_gap_s:            120           # merge two events closer than this
+  merge_gap_s:            120           # merge two events closer than this (real dt)
 
 # ----------------------------------------------------------------------
 # HEL1OS (hard X-ray) loading

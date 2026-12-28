@@ -1,43 +1,366 @@
 {
+  "data_source": "processed_10s",
+  "cadence_s": 10.0,
+  "is_rate": true,
   "n_days": 739,
   "date_range": [
-    "2024-02-01 00:00:01",
-    "2026-06-15 23:59:59"
+    "2024-02-01 00:00:00",
+    "2026-06-15 23:59:50"
   ],
-  "n_flares": 6583,
+  "n_flares": 10093,
   "class_counts": {
-    "C": 5334,
-    "M": 1093,
-    "B": 107,
-    "X": 49
+    "C": 8553,
+    "M": 1043,
+    "B": 424,
+    "X": 73
   },
   "minute_correlation_r": 0.849,
-  "peak_calibration": {
-    "slope": 0.8175,
-    "intercept": -7.2403,
-    "r": 0.9893,
-    "n": 6501
+  "minute_correlation_n": 993396,
+  "calibration_split": {
+    "method": "chronological",
+    "test_fraction": 0.25,
+    "split_time": "2025-10-12 12:35:30",
+    "n_train": 7470,
+    "n_test": 2490
   },
-  "goes_letter_class_agreement": 0.968,
+  "peak_calibration": {
+    "model": "broken_power_law",
+    "slope": 0.7014,
+    "intercept": -6.9081,
+    "r": 0.9899,
+    "n": 7470,
+    "hinge_log10_counts": 3.0807,
+    "hinge_counts": 1204.1,
+    "high_slope": 0.9771
+  },
+  "goes_letter_class_agreement": 0.9446,
+  "goes_letter_class_agreement_in_sample": 0.9744,
+  "by_class_accuracy": {
+    "B": 0.7357,
+    "C": 0.9718,
+    "M": 0.9562,
+    "X": 1.0
+  },
+  "confusion_matrix": {
+    "labels": [
+      "B",
+      "C",
+      "M",
+      "X"
+    ],
+    "matrix": [
+      [
+        206,
+        74,
+        0,
+        0
+      ],
+      [
+        47,
+        2000,
+        11,
+        0
+      ],
+      [
+        0,
+        5,
+        131,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        15
+      ]
+    ]
+  },
+  "out_of_sample": {
+    "n": 2490,
+    "letter_class_agreement": 0.9446,
+    "rmse_dex": 0.0585,
+    "mae_dex": 0.0443,
+    "bias_dex": 0.0171,
+    "by_class_accuracy": {
+      "B": 0.7357,
+      "C": 0.9718,
+      "M": 0.9562,
+      "X": 1.0
+    },
+    "by_class_counts": {
+      "B": [
+        206,
+        280
+      ],
+      "C": [
+        2000,
+        2058
+      ],
+      "M": [
+        131,
+        137
+      ],
+      "X": [
+        15,
+        15
+      ]
+    },
+    "confusion_matrix": {
+      "labels": [
+        "B",
+        "C",
+        "M",
+        "X"
+      ],
+      "matrix": [
+        [
+          206,
+          74,
+          0,
+          0
+        ],
+        [
+          47,
+          2000,
+          11,
+          0
+        ],
+        [
+          0,
+          5,
+          131,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          15
+        ]
+      ]
+    }
+  },
+  "in_sample": {
+    "n": 7470,
+    "letter_class_agreement": 0.9744,
+    "rmse_dex": 0.054,
+    "mae_dex": 0.0372,
+    "bias_dex": 0.002,
+    "by_class_accuracy": {
+      "B": 0.8013,
+      "C": 0.9845,
+      "M": 0.9306,
+      "X": 1.0
+    },
+    "by_class_counts": {
+      "B": [
+        121,
+        151
+      ],
+      "C": [
+        6274,
+        6373
+      ],
+      "M": [
+        832,
+        894
+      ],
+      "X": [
+        52,
+        52
+      ]
+    },
+    "confusion_matrix": {
+      "labels": [
+        "B",
+        "C",
+        "M",
+        "X"
+      ],
+      "matrix": [
+        [
+          121,
+          30,
+          0,
+          0
+        ],
+        [
+          41,
+          6274,
+          58,
+          0
+        ],
+        [
+          0,
+          57,
+          832,
+          5
+        ],
+        [
+          0,
+          0,
+          0,
+          52
+        ]
+      ]
+    }
+  },
+  "all_matched_train_cal": {
+    "n": 9960,
+    "letter_class_agreement": 0.967,
+    "rmse_dex": 0.0551,
+    "mae_dex": 0.039,
+    "bias_dex": 0.0058,
+    "by_class_accuracy": {
+      "B": 0.7587,
+      "C": 0.9814,
+      "M": 0.934,
+      "X": 1.0
+    },
+    "by_class_counts": {
+      "B": [
+        327,
+        431
+      ],
+      "C": [
+        8274,
+        8431
+      ],
+      "M": [
+        963,
+        1031
+      ],
+      "X": [
+        67,
+        67
+      ]
+    },
+    "confusion_matrix": {
+      "labels": [
+        "B",
+        "C",
+        "M",
+        "X"
+      ],
+      "matrix": [
+        [
+          327,
+          104,
+          0,
+          0
+        ],
+        [
+          88,
+          8274,
+          69,
+          0
+        ],
+        [
+          0,
+          62,
+          963,
+          6
+        ],
+        [
+          0,
+          0,
+          0,
+          67
+        ]
+      ]
+    }
+  },
+  "linear_baseline_oos": {
+    "n": 2490,
+    "letter_class_agreement": 0.9369,
+    "rmse_dex": 0.0636,
+    "mae_dex": 0.0477,
+    "bias_dex": 0.0068,
+    "by_class_accuracy": {
+      "B": 0.8357,
+      "C": 0.9495,
+      "M": 0.9927,
+      "X": 0.6
+    },
+    "by_class_counts": {
+      "B": [
+        234,
+        280
+      ],
+      "C": [
+        1954,
+        2058
+      ],
+      "M": [
+        136,
+        137
+      ],
+      "X": [
+        9,
+        15
+      ]
+    },
+    "confusion_matrix": {
+      "labels": [
+        "B",
+        "C",
+        "M",
+        "X"
+      ],
+      "matrix": [
+        [
+          234,
+          46,
+          0,
+          0
+        ],
+        [
+          82,
+          1954,
+          22,
+          0
+        ],
+        [
+          0,
+          1,
+          136,
+          0
+        ],
+        [
+          0,
+          0,
+          6,
+          9
+        ]
+      ]
+    }
+  },
+  "linear_baseline_calibration": {
+    "model": "linear",
+    "slope": 0.7353,
+    "intercept": -6.9776,
+    "r": 0.9871,
+    "n": 7470
+  },
   "recovery": {
     "n_reference": 1750,
-    "n_recovered": 1243,
-    "recall_overall": 0.71,
+    "n_recovered": 1236,
+    "recall_overall": 0.706,
     "by_class": {
       "B": [
         1,
         1
       ],
       "C": [
-        158,
+        168,
         227
       ],
       "M": [
-        1013,
+        997,
         1439
       ],
       "X": [
-        71,
+        70,
         83
       ]
     }

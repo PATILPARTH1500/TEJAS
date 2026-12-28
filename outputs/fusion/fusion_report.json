@@ -1,25 +1,87 @@
 {
-  "n_soft": 6583,
-  "n_hard": 12988,
-  "n_master": 15459,
-  "n_dual_confirmed": 4123,
+  "n_soft": 10093,
+  "n_soft_with_hel1os_coverage": 6977,
+  "n_hard": 9384,
+  "n_master": 14364,
+  "n_dual_confirmed": 5113,
+  "n_dual_confirmed_mutual_coverage": 5113,
+  "dual_confirm_rate_mutual_coverage": 0.7328,
+  "coverage_window_min": 15,
   "dual_confirm_by_class": {
+    "B": [
+      87,
+      344
+    ],
     "C": [
-      3440,
-      5334
+      4398,
+      5978
     ],
     "M": [
-      595,
-      1093
+      598,
+      624
     ],
     "X": [
-      18,
-      49
+      30,
+      31
     ]
   },
+  "dual_confirm_rate_by_class": {
+    "B": 0.2529,
+    "C": 0.7357,
+    "M": 0.9583,
+    "X": 0.9677
+  },
+  "dual_confirm_all_soft": {
+    "B": [
+      87,
+      424
+    ],
+    "C": [
+      4398,
+      8553
+    ],
+    "M": [
+      598,
+      1043
+    ],
+    "X": [
+      30,
+      73
+    ]
+  },
+  "matching": {
+    "mode": "one_to_one_greedy_closest",
+    "windows_s": {
+      "A_B_C": 600,
+      "M": 1200,
+      "X": 1800
+    },
+    "duplicate_hard_matches": 0
+  },
   "neupert": {
-    "n_with_lead": 300,
-    "median_lead_s": 196.5,
-    "mean_lead_s": 300.4
-  }
+    "channel": "20-60 keV",
+    "window_min": [
+      -20,
+      20
+    ],
+    "n_total": 1196,
+    "n_with_lead": 1196,
+    "n_positive": 1042,
+    "n_negative": 151,
+    "n_zero": 3,
+    "frac_positive": 0.8712,
+    "median_lead_s": 140.0,
+    "iqr_lead_s": [
+      60.0,
+      310.0
+    ],
+    "mean_lead_s": 140.4,
+    "sign_test_p": 1.8534e-164,
+    "wilcoxon_p": 6.5917e-70
+  },
+  "data_source": "processed_10s",
+  "hel1os_date_range": [
+    "2024-07-01 00:02:10",
+    "2026-06-16 23:59:40"
+  ]
 }

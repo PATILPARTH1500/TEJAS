@@ -1,13 +1,17 @@
-"""Temporal CNN with GOES → Aditya-L1 transfer learning (the deep-model track).
+"""Causal Temporal Convolutional Network (CausalTCN) for flare onset forecasting.
 
-A dilated 1-D CNN reads a 120-minute window of three physical channels
-(log soft, log hard, hardness) and predicts whether a flare peaks in the next
-H minutes.  It is **pretrained on years of GOES** (thousands of flares) and then
-**fine-tuned on Aditya-L1** soft+hard data.  Pretraining years (2022-2023) do not
-overlap the Aditya-L1 test period (Sep-Oct 2024), so there is no leakage.
+Reads a strictly causal 120-minute window of 4 smooth physical channels:
+    ch0 = log1p(soft)
+    ch1 = log1p(hard)               (0 when HEL1OS missing)
+    ch2 = log1p(hard) - log1p(soft) (0 when HEL1OS missing)
+    ch3 = hel1os_available          (binary 0/1 mask)
 
-Evaluated on the *same* chronological test set as the tree/logistic models, so the
-head-to-head in `tejas.compare` is honest.
+Each convolution left-pads by ``(k - 1) * dilation`` and chomps the right overhang,
+so position ``t`` never sees ``t + 1``. Windows ending at index ``i`` slice
+``ch[:, i - W + 1 : i + 1]``, aligning 1:1 with tabular features at timestamp ``i``.
+
+Evaluated on the same 14-day-purged, quiescent-only (in-flare excluded), onset
+(``start_time``) chronological split as the ensemble and tabular baselines.
 """
 
 from __future__ import annotations
@@ -15,42 +19,20 @@ from __future__ import annotations
 import json
 
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
 from sklearn.metrics import roc_auc_score
 
-from .config import Config, load_config
-from . import pretrain as P
+from . import forecast as F
 from . import models
+from . import pretrain as P
+from .config import Config, load_config
 
 W, H, CADENCE = 120, 30, 60          # window mins, horizon mins, seconds/bin
+DILATIONS = (1, 2, 4, 8, 16, 32)
 torch.manual_seed(42)
 
 
-class TCNNet(nn.Module):
-    def __init__(self, in_ch=3, hidden=32, levels=4, k=3, p=0.2):
-        super().__init__()
-        blocks, ch = [], in_ch
-        for l in range(levels):
-            d = 2 ** l
-            blocks += [nn.Conv1d(ch, hidden, k, padding=d, dilation=d),
-                       nn.BatchNorm1d(hidden), nn.ReLU(), nn.Dropout(p)]
-            ch = hidden
-        self.body = nn.Sequential(*blocks)
-        self.head = nn.Sequential(nn.AdaptiveAvgPool1d(1), nn.Flatten(),
-                                  nn.Linear(hidden, 1))
-
-    def forward(self, x):
-        return self.head(self.body(x)).squeeze(-1)
-
-
-# ----------------------------------------------------------------------
-# Causal residual TCN (the ensemble's deep member).  Unlike TCNNet above,
-# this is *strictly causal*: each conv left-pads by (k-1)*dilation and chomps
-# the right overhang, so position t never sees t+1.  Residual blocks with
-# dilations 1,2,4,8,16,32 give a receptive field that spans the whole window.
-# ----------------------------------------------------------------------
 class Chomp1d(nn.Module):
     """Drop the right overhang created by causal left-padding."""
 
@@ -63,14 +45,20 @@ class Chomp1d(nn.Module):
 
 
 class CausalBlock(nn.Module):
-    def __init__(self, in_ch, out_ch, k, dilation, p):
+    def __init__(self, in_ch: int, out_ch: int, k: int, dilation: int, p: float):
         super().__init__()
         pad = (k - 1) * dilation
         self.net = nn.Sequential(
-            nn.Conv1d(in_ch, out_ch, k, padding=pad, dilation=dilation), Chomp1d(pad),
-            nn.BatchNorm1d(out_ch), nn.ReLU(), nn.Dropout(p),
-            nn.Conv1d(out_ch, out_ch, k, padding=pad, dilation=dilation), Chomp1d(pad),
-            nn.BatchNorm1d(out_ch), nn.ReLU(), nn.Dropout(p),
+            nn.Conv1d(in_ch, out_ch, k, padding=pad, dilation=dilation),
+            Chomp1d(pad),
+            nn.BatchNorm1d(out_ch),
+            nn.ReLU(),
+            nn.Dropout(p),
+            nn.Conv1d(out_ch, out_ch, k, padding=pad, dilation=dilation),
+            Chomp1d(pad),
+            nn.BatchNorm1d(out_ch),
+            nn.ReLU(),
+            nn.Dropout(p),
         )
         self.down = nn.Conv1d(in_ch, out_ch, 1) if in_ch != out_ch else None
         self.relu = nn.ReLU()
@@ -82,162 +70,272 @@ class CausalBlock(nn.Module):
 
 
 class CausalTCN(nn.Module):
-    def __init__(self, in_ch=3, hidden=32, dilations=(1, 2, 4, 8, 16, 32), k=3, p=0.2):
+    def __init__(
+        self,
+        in_ch: int = 4,
+        hidden: int = 32,
+        dilations: tuple[int, ...] = DILATIONS,
+        k: int = 3,
+        p: float = 0.2,
+        aux_dim: int = 0,
+    ):
         super().__init__()
+        self.aux_dim = int(aux_dim)
         layers, ch = [], in_ch
         for d in dilations:
             layers.append(CausalBlock(ch, hidden, k, d, p))
             ch = hidden
         self.body = nn.Sequential(*layers)
-        self.head = nn.Linear(hidden, 1)
+        if self.aux_dim > 0:
+            self.aux_net = nn.Sequential(
+                nn.Linear(self.aux_dim, 24),
+                nn.BatchNorm1d(24),
+                nn.ReLU(),
+                nn.Dropout(0.25),
+            )
+            self.head = nn.Linear(hidden + 24, 1)
+        else:
+            self.aux_net = None
+            self.head = nn.Linear(hidden, 1)
 
-    def forward(self, x):
+    def forward(self, x, aux=None):
         h = self.body(x)        # (B, hidden, W)
         h = h[:, :, -1]         # causal readout: last step has seen the full window
+        if self.aux_net is not None:
+            if aux is None:
+                raise ValueError("aux features required when aux_dim > 0")
+            h = torch.cat([h, self.aux_net(aux)], dim=-1)
         return self.head(h).squeeze(-1)
 
 
-def _train(model, Xtr, ytr, Xva, yva, epochs=25, lr=1e-3, bs=256, verbose=False):
-    Xtr = torch.tensor(Xtr); ytr = torch.tensor(ytr)
-    Xva = torch.tensor(Xva); yva = torch.tensor(yva)
-    pos = float(ytr.sum()); neg = float(len(ytr) - pos)
-    pw = torch.tensor([neg / max(pos, 1)])
+# Backward-compatible alias pointing to the strictly causal architecture.
+TCNNet = CausalTCN
+
+
+def contiguous_idx(
+    times: np.ndarray,
+    mask: np.ndarray,
+    window: int = W,
+    cadence_s: int = CADENCE,
+) -> np.ndarray:
+    """Row positions ``i`` in ``mask`` with a contiguous ``window``-minute history ending at ``i``.
+
+    Window ``i`` covers indices ``[i - window + 1, ..., i]`` (length ``window``),
+    matching tabular features evaluated at timestamp ``times[i]`` with zero lookahead.
+    """
+    times = np.asarray(times, dtype="datetime64[ns]")
+    mask = np.asarray(mask, dtype=bool)
+    n = len(times)
+    if n < window:
+        return np.array([], dtype=int)
+    span = np.timedelta64((window - 1) * cadence_s, "s") * 1.05
+    cand = np.arange(window - 1, n)
+    gap_ok = (times[cand] - times[cand - (window - 1)]) <= span
+    keep = gap_ok & mask[cand]
+    return cand[keep]
+
+
+def stack_windows(ch: np.ndarray, idxs: np.ndarray, window: int = W) -> np.ndarray:
+    """Extract aligned ``(B, C, W)`` windows ending at exact timestamp ``i`` (inclusive)."""
+    if len(idxs) == 0:
+        return np.empty((0, ch.shape[0], window), dtype="float32")
+    return np.stack([ch[:, i - window + 1 : i + 1] for i in idxs]).astype("float32")
+
+
+def predict_dense(
+    model: nn.Module,
+    ch: np.ndarray,
+    idxs: np.ndarray,
+    window: int = W,
+    bs: int = 4096,
+    aux: np.ndarray | None = None,
+) -> np.ndarray:
+    """Per-window flare probability, evaluated batch-by-batch to bound memory."""
+    model.eval()
+    out = np.empty(len(idxs), dtype="float32")
+    with torch.no_grad():
+        for s in range(0, len(idxs), bs):
+            b = idxs[s : s + bs]
+            xb = torch.tensor(stack_windows(ch, b, window))
+            if aux is not None:
+                ab = torch.tensor(aux[b], dtype=torch.float32)
+                logits = model(xb, ab)
+            else:
+                logits = model(xb)
+            out[s : s + len(b)] = torch.sigmoid(logits).numpy()
+    return out
+
+
+def _train(
+    model: nn.Module,
+    Xtr: np.ndarray,
+    ytr: np.ndarray,
+    Xva: np.ndarray,
+    yva: np.ndarray,
+    epochs: int = 25,
+    lr: float = 1e-3,
+    bs: int = 256,
+    use_pos_weight: bool = False,
+    patience: int = 6,
+    verbose: bool = False,
+    Auxtr: np.ndarray | None = None,
+    Auxva: np.ndarray | None = None,
+) -> float:
+    """Train CausalTCN with single clean weighting (no double-weighting with subsampling)."""
+    torch.manual_seed(42)
+    Xtr_t = torch.tensor(Xtr, dtype=torch.float32)
+    ytr_t = torch.tensor(ytr, dtype=torch.float32)
+    Auxtr_t = torch.tensor(Auxtr, dtype=torch.float32) if Auxtr is not None else None
+    yva_np = np.asarray(yva, dtype="float32")
+
+    if use_pos_weight:
+        pos = float(ytr_t.sum())
+        neg = float(len(ytr_t) - pos)
+        lossf = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([neg / max(pos, 1.0)]))
+    else:
+        lossf = nn.BCEWithLogitsLoss()
+
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-4)
-    lossf = nn.BCEWithLogitsLoss(pos_weight=pw)
-    best_auc, best_state = -1, None
-    n = len(Xtr)
+    best_auc, best_state, stale = -1.0, None, 0
+    n = len(Xtr_t)
+    val_bs = 4096
+
     for ep in range(epochs):
         model.train()
         perm = torch.randperm(n)
         for i in range(0, n, bs):
-            idx = perm[i:i + bs]
+            idx = perm[i : i + bs]
             opt.zero_grad()
-            loss = lossf(model(Xtr[idx]), ytr[idx])
-            loss.backward(); opt.step()
+            if Auxtr_t is not None:
+                logits = model(Xtr_t[idx], Auxtr_t[idx])
+            else:
+                logits = model(Xtr_t[idx])
+            loss = lossf(logits, ytr_t[idx])
+            loss.backward()
+            opt.step()
+
         model.eval()
+        pv_parts = []
         with torch.no_grad():
-            pv = torch.sigmoid(model(Xva)).numpy()
-        auc = roc_auc_score(yva, pv) if len(np.unique(yva)) > 1 else 0.5
-        if auc > best_auc:
-            best_auc, best_state = auc, {k: v.clone() for k, v in model.state_dict().items()}
+            for i in range(0, len(Xva), val_bs):
+                xb = torch.tensor(Xva[i : i + val_bs], dtype=torch.float32)
+                if Auxva is not None:
+                    ab = torch.tensor(Auxva[i : i + val_bs], dtype=torch.float32)
+                    logits = model(xb, ab)
+                else:
+                    logits = model(xb)
+                pv_parts.append(torch.sigmoid(logits).numpy())
+        pv = np.concatenate(pv_parts) if pv_parts else np.array([], dtype="float32")
+        auc = roc_auc_score(yva_np, pv) if len(np.unique(yva_np)) > 1 else 0.5
+        if auc > best_auc + 1e-4:
+            best_auc = float(auc)
+            best_state = {k: v.clone() for k, v in model.state_dict().items()}
+            stale = 0
+        else:
+            stale += 1
         if verbose:
-            print(f"  epoch {ep+1:02d}  val_AUC={auc:.3f}")
-    if best_state:
+            print(f"  epoch {ep+1:02d}  val_AUC={auc:.3f}", flush=True)
+        if stale >= patience:
+            break
+
+    if best_state is not None:
         model.load_state_dict(best_state)
     return best_auc
 
 
-def pretrain_on_goes(cfg: Config | None = None, verbose: bool = True) -> dict:
-    cfg = cfg or load_config()
-    g = P.load_pretrain_goes(cfg)
-    ch = P.to_channels(g["soft"], g["hard"])
-    ch, stats = P.standardize(ch)
-    peaks = P.goes_flare_peaks(g)
-    X, y = P.make_windows(g["time"].to_numpy(), ch, peaks, W=W, H=H, cadence_s=CADENCE)
-    if verbose:
-        print(f"GOES pretrain windows: {len(y)}  positives={int(y.sum())}  "
-              f"flare peaks={len(peaks)}")
-    cut = int(len(X) * 0.85)
-    model = TCNNet()
-    auc = _train(model, X[:cut], y[:cut], X[cut:], y[cut:], epochs=25, verbose=verbose)
-    torch.save({"state": model.state_dict(),
-                "stats": (stats[0].tolist(), stats[1].tolist()),
-                "goes_holdout_auc": round(float(auc), 3)},
-               cfg.paths["models"] / "tcn_pretrained.pt")
-    if verbose:
-        print(f"GOES pretrain holdout AUC = {auc:.3f}")
-    return {"goes_windows": int(len(y)), "goes_positives": int(y.sum()),
-            "goes_holdout_auc": round(float(auc), 3)}
-
-
-def _aditya_channels(cfg):
-    """1-minute [time, soft(SoLEXS counts), hard(HEL1OS >20keV)] for Aditya-L1."""
-    from .solexs import load_solexs
-    from .hel1os import load_hel1os
-    s = load_solexs(cfg, verbose=False).set_index("time")["counts"].resample("1min").mean()
-    h = load_hel1os(cfg, verbose=False).set_index("time")["hard"].resample("1min").sum()
-    df = pd.concat({"soft": s, "hard": h}, axis=1).dropna(subset=["soft"]).reset_index()
-    df["hard"] = df["hard"].fillna(0.0)
-    return df
-
-
-def _aditya_windows(cfg, split_q=0.75):
-    df = _aditya_channels(cfg)
-    cat = pd.read_csv(cfg.paths["catalogs"] / "solexs_flares.csv", parse_dates=["peak_time"])
-    order = {"A": 0, "B": 1, "C": 2, "M": 3, "X": 4}
-    letter = cat["class_goes"].fillna(cat["class_solexs"]).str[0]
-    peaks = np.sort(cat[letter.map(lambda c: order.get(c, 0)) >= 3]["peak_time"]
-                    .astype("datetime64[ns]").to_numpy())
-    ch_raw = P.to_channels(df["soft"], df["hard"])
-    times = df["time"].to_numpy()
-    split = pd.Series(times).quantile(split_q)
-    # standardize on the training portion only
-    train_mask_full = times <= np.datetime64(split)
-    _, stats = P.standardize(ch_raw[:, train_mask_full])
-    ch, _ = P.standardize(ch_raw, stats)
-
-    span = np.timedelta64(W * CADENCE, "s"); horizon = np.timedelta64(H, "m")
-    Xtr, ytr, Xte, yte, te_times = [], [], [], [], []
-    for i in range(W, len(times) - 1):
-        if times[i] - times[i - W] > span * 1.05:
-            continue
-        j = np.searchsorted(peaks, times[i], side="right")
-        y = 1.0 if (j < len(peaks) and peaks[j] <= times[i] + horizon) else 0.0
-        win = ch[:, i - W:i].astype("float32")
-        if times[i] <= np.datetime64(split):
-            Xtr.append(win); ytr.append(y)
-        else:
-            Xte.append(win); yte.append(y); te_times.append(times[i])
-    return (np.stack(Xtr), np.array(ytr, "float32"),
-            np.stack(Xte), np.array(yte, "float32"), np.array(te_times), str(split))
-
-
 def run(cfg: Config | None = None, verbose: bool = True) -> dict:
+    """Train & evaluate standalone 4-channel CausalTCN on the 14-day-purged onset split."""
     cfg = cfg or load_config()
     cfg.ensure_dirs()
-    pre_path = cfg.paths["models"] / "tcn_pretrained.pt"
+    rng = np.random.default_rng(42)
 
-    # 1) Pretrain on GOES (reuse cached weights if present).
-    if pre_path.exists():
-        _blob = torch.load(pre_path, weights_only=False)
-        pre = {"goes_holdout_auc": _blob.get("goes_holdout_auc"), "reused": True}
-        if verbose:
-            print("Using cached GOES-pretrained weights.")
-    else:
-        pre = pretrain_on_goes(cfg, verbose=verbose)
+    horizon = int(cfg.forecast.get("primary_horizon_min", H))
+    target_class = cfg.forecast.get("target_class", "M")
+    train_frac = float(cfg.forecast.get("train_fraction", 0.60))
+    val_frac = float(cfg.forecast.get("val_fraction", 0.20))
+    purge_days = int(cfg.forecast.get("purge_days", F.DEFAULT_PURGE_DAYS))
 
-    # 2) Fine-tune on Aditya-L1 (same chronological test set as other models).
-    Xtr, ytr, Xte, yte, te_times, split = _aditya_windows(cfg)
-    if verbose:
-        print(f"Aditya windows: train={len(ytr)} (pos {int(ytr.sum())}), "
-              f"test={len(yte)} (pos {int(yte.sum())})")
+    onsets = F.target_onsets(cfg, target_class)
+    m, valid = F.build_panel(cfg, recency_class="C", drop_in_flare=False)
+    m["target"] = F.make_labels(m, onsets, horizon)
 
-    model = TCNNet()
-    blob = torch.load(pre_path, weights_only=False)
-    model.load_state_dict(blob["state"])
-    # carve a small chronological val slice from train for early stopping
-    cut = int(len(Xtr) * 0.85)
-    _train(model, Xtr[:cut], ytr[:cut], Xtr[cut:], ytr[cut:],
-           epochs=20, lr=3e-4, verbose=False)
+    train_mask, val_mask, test_mask, split_info = F.purged_three_way_split(
+        m["time"], train_frac=train_frac, val_frac=val_frac, purge_days=purge_days
+    )
 
-    model.eval()
-    with torch.no_grad():
-        pte = torch.sigmoid(model(torch.tensor(Xte))).numpy()
-    thr, _ = models.best_threshold(ytr, torch.sigmoid(
-        model(torch.tensor(Xtr))).detach().numpy())
-    metrics = models.score(yte, pte, thr)
+    times = m["time"].to_numpy()
+    y = m["target"].to_numpy()
+
+    ch_raw = P.to_channels(m["counts"], m["h_hard"], m["hel1os_available"])
+    _, stats = P.standardize(ch_raw[:, train_mask])
+    ch, _ = P.standardize(ch_raw, stats)
+
+    # Quiescent contiguous training windows (early-stop slice carved from tail of train)
+    tr_idx = contiguous_idx(times, train_mask & valid)
+    cut = int(len(tr_idx) * 0.85)
+    fit_idx, es_idx = tr_idx[:cut], tr_idx[cut:]
+    if len(fit_idx) > 100_000:
+        fit_idx = fit_idx[::2]
+
+    pos = fit_idx[y[fit_idx] == 1]
+    neg = fit_idx[y[fit_idx] == 0]
+    neg_sel = rng.choice(neg, size=min(len(neg), 3 * max(len(pos), 1)), replace=False)
+    fit_sel = np.concatenate([pos, neg_sel])
+    rng.shuffle(fit_sel)
+
+    es_sel = es_idx[::5] if len(es_idx) > 15000 else es_idx
+    model = CausalTCN(in_ch=4, dilations=DILATIONS)
+    es_auc = _train(
+        model,
+        stack_windows(ch, fit_sel),
+        y[fit_sel].astype("float32"),
+        stack_windows(ch, es_sel),
+        y[es_sel].astype("float32"),
+        epochs=15,
+        lr=1.5e-3,
+        bs=512,
+        use_pos_weight=False,
+        patience=4,
+        verbose=verbose,
+    )
+
+    val_idx = contiguous_idx(times, val_mask & valid)
+    test_idx = contiguous_idx(times, test_mask & valid)
+    pv_raw = predict_dense(model, ch, val_idx)
+    pt_raw = predict_dense(model, ch, test_idx)
+
+    # Split val chronologically: first half fits Platt calibrator, second half selects threshold.
+    mid = len(val_idx) // 2
+    cal = models.fit_platt(pv_raw[:mid], y[val_idx[:mid]])
+    pv_thr = models.apply_platt(cal, pv_raw[mid:])
+    thr, _ = models.best_threshold(y[val_idx[mid:]], pv_thr)
+
+    pt_cal = models.apply_platt(cal, pt_raw)
+    metrics = models.score(
+        y[test_idx], pt_cal, thr, times=times[test_idx], n_bootstrap=200
+    )
 
     report = {
-        "model": "tcn_transfer",
-        "pretrain": pre,
-        "horizon_min": H, "window_min": W,
-        "split_time": split,
-        "n_test": int(len(yte)), "test_positive_rate": round(float(yte.mean()), 3),
+        "model": "causal_tcn_4ch",
+        "target_class": f"{target_class}+",
+        "target_event": "start_time",
+        "in_channels": 4,
+        "dilations": list(DILATIONS),
+        "horizon_min": horizon,
+        "window_min": W,
+        "purge_days": purge_days,
+        "split": split_info,
+        "earlystop_auc": round(float(es_auc), 3),
+        "n_train_windows": int(len(tr_idx)),
+        "n_val": int(len(val_idx)),
+        "n_test": int(len(test_idx)),
+        "test_positive_rate": round(float(y[test_idx].mean()), 5),
+        "threshold": round(float(thr), 4),
         "metrics_test": metrics,
     }
     (cfg.paths["forecasting"] / "tcn_metrics.json").write_text(json.dumps(report, indent=2))
     if verbose:
-        print("\n=== TCN (GOES→Aditya transfer) TEST METRICS ===")
+        print("\n=== CausalTCN (4-ch, 14-day purged, onset target) TEST METRICS ===")
         print(json.dumps(report, indent=2))
     return report
 
